@@ -1,0 +1,60 @@
+services:
+  db:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rag_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-rag_corpus}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-rag_user} -d ${POSTGRES_DB:-rag_corpus}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  migrate:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag_user}:${POSTGRES_PASSWORD:-rag_local_dev}@db:5432/${POSTGRES_DB:-rag_corpus}
+    command: ["rag-corpus", "migrate"]
+
+  pipeline:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag_user}:${POSTGRES_PASSWORD:-rag_local_dev}@db:5432/${POSTGRES_DB:-rag_corpus}
+      RAG_DATA_RAW_DIR: /app/data/raw
+      RAG_WAREHOUSE_DIR: /app/warehouse
+      RAG_ARTIFACTS_DIR: /app/artifacts
+    volumes:
+      - ./data/raw:/app/data/raw:ro
+      - ./warehouse:/app/warehouse
+      - ./artifacts:/app/artifacts
+    command: ["rag-corpus", "run-all", "--demo"]
+
+  api:
+    build: .
+    depends_on:
+      pipeline:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rag_user}:${POSTGRES_PASSWORD:-rag_local_dev}@db:5432/${POSTGRES_DB:-rag_corpus}
+      RAG_WAREHOUSE_DIR: /app/warehouse
+      RAG_ARTIFACTS_DIR: /app/artifacts
+    ports:
+      - "${RAG_API_PORT:-8000}:8000"
+    volumes:
+      - ./warehouse:/app/warehouse:ro
+      - ./artifacts:/app/artifacts:ro
+    command: ["rag-corpus", "serve", "--host", "0.0.0.0", "--port", "8000"]
+
+volumes:
+  pgdata:

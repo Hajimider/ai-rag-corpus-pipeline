@@ -1,0 +1,113 @@
+{
+  "generated_at": "2026-12-26T17:06:09.071864+00:00",
+  "mode": "full",
+  "adapter": "postgres_array_fallback",
+  "protocol": {
+    "warmup_requests": 100,
+    "measured_requests": 100,
+    "concurrency": 10,
+    "top_k": 10,
+    "seed": 2026,
+    "combinations_tested": 6
+  },
+  "environment": {
+    "python_version": "3.10.22",
+    "platform": "Windows",
+    "cpu_count": 12
+  },
+  "zero_failures": true,
+  "total_errors": 0,
+  "total_version_mismatches": 0,
+  "results": [
+    {
+      "corpus_version": "raw",
+      "mode": "dense",
+      "warmup_requests": 100,
+      "measured_requests": 100,
+      "concurrency": 10,
+      "top_k": 10,
+      "p50_ms": 77.3393,
+      "p95_ms": 194.4769,
+      "p99_ms": 206.6572,
+      "rps": 111.89,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "version_mismatch_count": 0
+    },
+    {
+      "corpus_version": "raw",
+      "mode": "bm25",
+      "warmup_requests": 100,
+      "measured_requests": 100,
+      "concurrency": 10,
+      "top_k": 10,
+      "p50_ms": 53.9403,
+      "p95_ms": 64.8003,
+      "p99_ms": 69.6497,
+      "rps": 180.97,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "version_mismatch_count": 0
+    },
+    {
+      "corpus_version": "raw",
+      "mode": "hybrid",
+      "warmup_requests": 100,
+      "measured_requests": 100,
+      "concurrency": 10,
+      "top_k": 10,
+      "p50_ms": 122.76,
+      "p95_ms": 142.4435,
+      "p99_ms": 154.2631,
+      "rps": 80.78,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "version_mismatch_count": 0
+    },
+    {
+      "corpus_version": "curated",
+      "mode": "dense",
+      "warmup_requests": 100,
+      "measured_requests": 100,
+      "concurrency": 10,
+      "top_k": 10,
+      "p50_ms": 51.9656,
+      "p95_ms": 65.2933,
+      "p99_ms": 67.7112,
+      "rps": 189.64,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "version_mismatch_count": 0
+    },
+    {
+      "corpus_version": "curated",
+      "mode": "bm25",
+      "warmup_requests": 100,
+      "measured_requests": 100,
+      "concurrency": 10,
+      "top_k": 10,
+      "p50_ms": 31.9033,
+      "p95_ms": 39.4396,
+      "p99_ms": 46.2293,
+      "rps": 306.14,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "version_mismatch_count": 0
+    },
+    {
+      "corpus_version": "curated",
+      "mode": "hybrid",
+      "warmup_requests": 100,
+      "measured_requests": 100,
+      "concurrency": 10,
+      "top_k": 10,
+      "p50_ms": 72.3909,
+      "p95_ms": 87.8778,
+      "p99_ms": 92.1251,
+      "rps": 134.82,
+      "error_rate": 0.0,
+      "timeout_count": 0,
+      "version_mismatch_count": 0
+    }
+  ]
+}

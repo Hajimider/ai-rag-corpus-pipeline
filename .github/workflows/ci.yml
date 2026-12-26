@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: rag_ci
+          POSTGRES_PASSWORD: rag_ci_password
+          POSTGRES_DB: rag_corpus_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U rag_ci -d rag_corpus_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+
+    env:
+      DATABASE_URL: postgresql://rag_ci:rag_ci_password@localhost:5432/rag_corpus_ci
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install --no-deps -e .
+
+      - name: Lint with ruff
+        run: python -m ruff check .
+
+      - name: Run database migration
+        run: rag-corpus migrate
+
+      - name: Run pytest suite
+        run: python -m pytest -q
+
+      - name: Run end-to-end demo pipeline & benchmark
+        run: |
+          rag-corpus run-all --demo
+          rag-corpus benchmark --mode demo --warmup 10 --requests 20
