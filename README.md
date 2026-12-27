@@ -34,6 +34,15 @@
 
 针对上述问题，仓库实现了一条可复现的四阶段语料治理流水线、冻结本地向量模型（TF-IDF + TruncatedSVD 128 维）、PostgreSQL 18 双模式向量存储、增量缓存与版本回滚机制，并在 **240 道冻结配对查询**上对未治理索引（`v1_raw`）和治理后索引（`v2_curated`）进行统计检验。
 
+<p align="center">
+  <a href="https://hajimider.github.io/ai-rag-corpus-pipeline/">
+    <img src="docs/portal_overview.png" alt="01 · 语料治理漏斗与四阶段审计（交互门户主视图）" width="100%" style="height: auto;" />
+  </a>
+</p>
+<p align="center">
+  <sub><strong>01 · 语料治理漏斗与四阶段审计（门户主视图）</strong>：左侧常驻存储适配器（<code>pgvector_hnsw</code>）、冻结模型指纹（<code>mdl_200fd35f02268018</code>）与发布快照编号，顶部 5 张 KPI 卡片汇总全量压缩与延迟净变化（论文 <code>107,955 → 41,174</code>、切片 <code>213,212 → 80,478</code>、索引体积 <code>−62.00%</code>、<code>Dup@5 49.25% → 12.75%</code>、10 并发 Hybrid p95 <code>324.8 → 229.9 ms</code>）。主体联动展示四阶段规模漏斗、对数纵轴重复簇分布直方图（<code>41,209</code> 簇，最大簇 <code>14</code> 篇）、Stage 1 双源 Schema 映射与 PII 脱敏明细、Stage 2 MinHash LSH 审计，以及 Stage 3 Q1–Q6 质量规则分位数前后对照。点击图片直达 <a href="https://hajimider.github.io/ai-rag-corpus-pipeline/">在线交互门户</a>。</sub>
+</p>
+
 ---
 
 ## 实跑结果概览
@@ -67,35 +76,39 @@
 
 在线演示直达：[**https://hajimider.github.io/ai-rag-corpus-pipeline/**](https://hajimider.github.io/ai-rag-corpus-pipeline/)
 
-`scripts/build_portal.py` 将脱敏后的 `artifacts/portal_snapshot.json` 编译为单文件 [`portal/index.html`](portal/index.html)（内联 JSON、清洗 `NaN`/`Infinity` 并转义特殊字符）。页面支持双模运行：直接通过 GitHub Pages 或 `file://` 打开时走离线快照；经 FastAPI 同源托管时自动探测 `GET /healthz`（1,500 ms 超时）并开放实时左右分屏检索对照。
+`scripts/build_portal.py` 将脱敏后的 `artifacts/portal_snapshot.json` 编译为单文件 [`portal/index.html`](portal/index.html)（内联 JSON、清洗 `NaN`/`Infinity` 并转义特殊字符）。页面支持双模运行：直接通过 GitHub Pages 或 `file://` 打开时走离线快照；经 FastAPI 同源托管时自动探测 `GET /healthz`（1,500 ms 超时）并开放实时左右分屏检索对照。上方首屏已展示 **01 · 语料治理漏斗与四阶段审计**，以下依次展示其余三个分析视图：
 
-| 01 语料治理漏斗与四阶段审计 | 02 240 题配对统计检验 |
-| :---: | :---: |
-| ![语料治理漏斗与四阶段审计](docs/portal_overview.png) | ![240 题配对统计检验](docs/portal_eval.png) |
-| **03 PG 18 适配与 6 组合并发压测** | **04 双版本检索对比工作台** |
-| ![PG 18 适配与 6 组合并发压测](docs/portal_benchmark.png) | ![双版本检索对比工作台](docs/portal_workbench.png) |
+<table width="100%">
+  <tr>
+    <td>
+      <p><strong>02 · 240 题配对统计检验与诚实假设判定</strong></p>
+      <img src="docs/portal_eval.png" alt="02 · 240 题配对统计检验与诚实假设判定" width="100%" style="height: auto;" />
+      <p><sub>顶部提供 <code>Hybrid 主实验 (RRF)</code>、<code>Dense 诊断 (SVD-128)</code> 与 <code>BM25 诊断 (词频倒排)</code> 三通道交互切换 Tab，主视图以醒目横幅直接报告 <code>Verdict = insufficient_evidence</code>：预设主指标 <code>Recall@5</code> 为 <code>84.17% → 83.75%</code>（Δ = <code>−0.42 pp</code>，95% Bootstrap CI <code>[−4.58, +3.75] pp</code>，Holm <em>p</em> = <code>1.000</code>），不事后更换主指标，同时并列呈现 <code>Dup@5 −36.50 pp</code>、离线 p95 延迟 <code>66.48 → 33.68 ms</code> 及 <code>MRR@10</code>（<code>−8.22 pp</code>，Holm <em>p</em> = <code>0.00066</code>）/ <code>NDCG@10</code>（<code>−6.17 pp</code>，Holm <em>p</em> = <code>0.00081</code>）显著回落。页面联动六项指标对照柱状图、10,000 次分层配对 Bootstrap 95% 置信区间森林图、4 类 × 60 题分层明细表，以及 McNemar / Wilcoxon 精确检验与 Holm-Bonferroni 校正表。</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <p><strong>03 · PostgreSQL 18.7 原生 pgvector HNSW 适配与 6 组合并发压测</strong></p>
+      <img src="docs/portal_benchmark.png" alt="03 · PostgreSQL 18.7 原生 pgvector HNSW 适配与 6 组合并发压测" width="100%" style="height: auto;" />
+      <p><sub>顶部适配器横幅确认本地连接 <strong>PostgreSQL 18.7 + <code>pgvector 1.0.0</code> + <code>pg_trgm 1.6</code></strong> 并原生启用 <code>pgvector_hnsw</code>（<code>m=16, ef_construction=64, ef_search=100</code>，<code>has_vector=true</code>，<code>degraded_reason=null</code>），双视图查询均命中原生 HNSW <code>Index Scan</code>，缺失扩展环境自动回退标准数组表。10 并发压测图表与明细表（100 预热 + 100 实测，错误率 <code>0.0%</code>、串读 <code>0</code>）清晰量化工程收益：<code>dense p95</code> 从 <code>525.72</code> 降至 <code>158.90 ms</code>（<strong>−69.8%</strong>），<code>hybrid p95</code> 从 <code>324.82</code> 降至 <code>229.89 ms</code>（<strong>−29.2%</strong>），吞吐由 <code>35.11</code> 升至 <code>52.60 RPS</code>（<strong>+49.8%</strong>）；底部三张审计卡完整列出模型指纹、索引/BM25 体积与 <code>content_sha256</code> 增量去重编码（<code>161,152</code> 次计算，墓碑 <code>0 / 0</code>）。</sub></p>
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <p><strong>04 · 双版本检索对比工作台与快照隐私边界审计</strong></p>
+      <img src="docs/portal_workbench.png" alt="04 · 双版本检索对比工作台与快照隐私边界审计" width="100%" style="height: auto;" />
+      <p><sub>右上角内置 <code>重新探测 API</code> 交互按钮（<code>file://</code> 或静态托管时保持静默离线快照模式，同源 FastAPI 启动后自动解锁 <code>raw</code> / <code>curated</code> 实时并排检索），页面直接给出本地启动命令 <code>rag-corpus serve --host 127.0.0.1 --port 8000</code> 并说明审计中间件仅记录 <code>request_id</code>、版本、模式与耗时，不落盘查询正文。下方左卡对齐 <code>GET /healthz</code>、<code>POST /v1/retrieval/search</code>、<code>GET /v1/corpus/snapshots</code> 与 <code>GET /v1/eval/comparison</code> 四条路由契约；右卡公示脱敏白名单校验元数据（<code>query_set_hash = ff5e3c700d200edf</code>、<code>240 / 240</code> 实体、<code>zero_8gram_overlap = true</code>、<code>no_full_title_leak = true</code>、<code>no_arxiv_id_leak = true</code>、评测耗时 <code>40.01 s</code>）及方法边界声明。</sub></p>
+    </td>
+  </tr>
+</table>
 
 ---
 
 ## 流程与统计口径
 
-```mermaid
-flowchart LR
-    RAW["双版本 ArXiv CSV<br/>107,955 行 · 140.44 MB"] --> S1["阶段 1：规范化与脱敏<br/>对齐 summaries/abstracts · PII 替换"]
-    S1 --> S2["阶段 2：双层去重<br/>精确哈希 + MinHash LSH · 41,209 簇"]
-    S2 --> S3["阶段 3：Q1–Q6 质量过滤<br/>留存 41,174 篇"]
-    S1 --> CRAW["v1_raw 切片<br/>213,212 chunks"]
-    S3 --> CCUR["v2_curated 切片<br/>80,478 chunks"]
-    CRAW --> EMB["冻结 TF-IDF + SVD<br/>128 维 · 增量去重编码"]
-    CCUR --> EMB
-    EMB --> PG["PostgreSQL 18.7<br/>pgvector 1.0.0 HNSW + pg_trgm"]
-    PG --> EVAL["240 题冻结配对评测<br/>McNemar · Wilcoxon · Holm · Bootstrap"]
-    PG --> BENCH["6 组合 10 并发压测<br/>raw vs curated"]
-    PG --> API["FastAPI 检索 API<br/>/v1/retrieval/search"]
-    EVAL --> PORTAL["Apache ECharts 双模门户<br/>portal/index.html"]
-    BENCH --> PORTAL
-    API -. "在线双版对照" .-> PORTAL
-```
+<p align="center">
+  <img src="docs/architecture_flow.png" alt="ArXiv 多源语料治理与配对检索评测架构" width="100%" style="height: auto;" />
+</p>
 
 ### 四阶段语料治理流水线
 

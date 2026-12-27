@@ -1,0 +1,166 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
+<title id="title">ArXiv 多源语料治理与配对检索评测架构</title>
+<desc id="desc">双版本 ArXiv 原始快照经 Schema 对齐与 PII 脱敏后分为未治理基线 v1_raw 与双层去重、质量过滤后的治理分支 v2_curated；统一经冻结 TF-IDF+SVD 128 维向量化与 PostgreSQL 18.7 pgvector 1.0.0 HNSW 存储，并行完成 240 题冻结配对统计检验与 6 组合 10 并发压测，最终接入 FastAPI 检索服务与双模 ECharts 门户。</desc>
+<defs>
+<style>
+  text { font-family: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif; fill: #1e293b; }
+  .title { font-size: 29px; font-weight: 700; fill: #0f3d3e; }
+  .subtitle { font-size: 15px; fill: #4a605d; }
+  .tag-pill { font-size: 12.5px; font-weight: 700; fill: #0f5c54; }
+  .section-tag { font-size: 12.5px; font-weight: 700; fill: #0f5c54; letter-spacing: 0.3px; }
+  .section-tag-muted { font-size: 12.5px; font-weight: 700; fill: #64748b; letter-spacing: 0.3px; }
+  .heading { font-size: 19px; font-weight: 700; fill: #0f3d3e; }
+  .heading-sm { font-size: 16.5px; font-weight: 700; fill: #0f3d3e; }
+  .subheading { font-size: 14px; font-weight: 700; fill: #0f3d3e; }
+  .body { font-size: 13px; fill: #475569; }
+  .body-sm { font-size: 12px; fill: #475569; }
+  .body-xs { font-size: 11.2px; fill: #475569; }
+  .metric-accent { font-size: 12px; font-weight: 700; fill: #0f5c54; }
+  .metric-accent-xs { font-size: 11.2px; font-weight: 700; fill: #0f5c54; }
+  .metric-muted { font-size: 12px; font-weight: 700; fill: #475569; }
+  .metric-dark { font-size: 12.5px; font-weight: 700; fill: #1e293b; }
+  .card { fill: #ffffff; stroke: #cbd6d3; stroke-width: 1.5; }
+  .card-baseline { fill: #fbfcfc; stroke: #b8c6c2; stroke-width: 1.5; stroke-dasharray: 5 3; }
+  .card-highlight { fill: #e4f1ef; stroke: #0f5c54; stroke-width: 1.8; }
+  .card-callout { fill: #f9fbfa; stroke: #b8c7c3; stroke-width: 1.4; stroke-dasharray: 4 3; }
+  .subcard { fill: #f4f8f7; stroke: #c0d6d1; stroke-width: 1.2; }
+  .card-terminal { fill: #0f3d3e; stroke: #0f3d3e; stroke-width: 1.5; }
+  .pill-soft { fill: #e4f1ef; }
+  .pill-neutral { fill: #eef2f1; }
+  .arrow { fill: none; stroke: #5a706b; stroke-width: 1.9; stroke-linejoin: round; marker-end: url(#arrow); }
+  .arrow-sm { fill: none; stroke: #0f5c54; stroke-width: 1.6; marker-end: url(#arrow-teal); }
+  .footnote { font-size: 12.5px; fill: #526461; }
+  .arrow-label { font-size: 11.5px; fill: #5a706b; font-weight: 600; }
+</style>
+<marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+  <path d="M0 0.8 L8.5 4.5 L0 8.2" fill="none" stroke="#5a706b" stroke-width="1.4"/>
+</marker>
+<marker id="arrow-teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+  <path d="M0 0.8 L7.5 4 L0 7.2" fill="none" stroke="#0f5c54" stroke-width="1.4"/>
+</marker>
+</defs>
+
+<!-- Background canvas -->
+<rect width="1440" height="960" rx="20" fill="#f4f6f4"/>
+
+<!-- Header -->
+<rect x="52" y="42" width="5" height="56" rx="2.5" fill="#0f5c54"/>
+<text x="74" y="70" class="title">ArXiv 多源语料治理与配对检索评测架构</text>
+<text x="74" y="98" class="subtitle">Schema 对齐与脱敏 → 双层去重与质量过滤 → 冻结嵌入与 PG 18 HNSW → 统计检验与双模门户</text>
+<rect x="1152" y="48" width="236" height="32" rx="16" fill="#e4f1ef" stroke="#0f5c54" stroke-width="1"/>
+<text x="1270" y="69" text-anchor="middle" class="tag-pill">full 快照 · seed=2026</text>
+
+<!-- Row 1: 01 Dual ArXiv CSV -->
+<rect x="420" y="124" width="600" height="80" rx="14" class="card"/>
+<text x="448" y="156" class="heading">01  双版本 ArXiv 原始快照 CSV</text>
+<text x="448" y="185" class="body-sm" style="font-size:12.3px">107,955 行 · 140.44 MB (arxiv_data 51,774 行 / 67.41 MB · 210930 56,181 行 / 73.03 MB)</text>
+
+<!-- Arrow 01 -> 02 -->
+<path d="M720 204 V228" class="arrow"/>
+
+<!-- Row 2: 02 Stage 1 Highlighted Accent -->
+<rect x="420" y="232" width="600" height="82" rx="14" class="card-highlight"/>
+<text x="448" y="264" class="heading">02  阶段 1 · Schema 对齐与 PII 脱敏</text>
+<text x="448" y="294" class="body-sm" style="font-size:12.3px;fill:#1e4440">统一 summaries / abstracts · 脱敏 10,404 篇 (URL 10,531 · 邮箱 92 · 电话 26) · dropped=0</text>
+
+<!-- Branch Arrows from 02 -->
+<path d="M420 273 H219 V346" class="arrow"/>
+<path d="M720 314 V346" class="arrow"/>
+<text x="275" y="265" text-anchor="middle" class="arrow-label">未治理直通</text>
+
+<!-- Row 3 Left: v1_raw Baseline -->
+<rect x="52" y="350" width="334" height="156" rx="14" class="card-baseline"/>
+<text x="76" y="381" class="section-tag-muted">未治理基线 · v1_raw</text>
+<text x="76" y="409" class="heading-sm">跳过 Stage 2 &amp; 3 直接切片</text>
+<text x="76" y="436" class="body-sm">保留 107,955 篇（含 61.80% 精确重复）</text>
+<text x="76" y="458" class="body-sm">unicode_c900_o150_v1（900 字符 / 150 重叠）</text>
+<rect x="76" y="469" width="286" height="26" rx="6" class="pill-neutral"/>
+<text x="219" y="486" text-anchor="middle" class="metric-muted">213,212 chunks · 索引 418.97 MB</text>
+
+<!-- Row 3 Center: 03 Governance Pipeline -> v2_curated -->
+<rect x="420" y="350" width="600" height="156" rx="14" class="card" stroke="#0f5c54" stroke-opacity="0.45"/>
+<text x="444" y="380" class="section-tag">03  治理分支 · Stage 2 → Stage 3 → Stage 4（v2_curated）</text>
+
+<!-- Subcard Stage 2 -->
+<rect x="438" y="394" width="268" height="64" rx="10" class="subcard"/>
+<text x="452" y="418" class="subheading">Stage 2 · 精确哈希 + MinHash LSH</text>
+<text x="452" y="442" class="body-xs">128 排列 / 16×8 · 合并 33 / 拒 22 · <tspan class="metric-accent-xs">41,209 簇</tspan></text>
+
+<!-- Arrow Stage 2 -> Stage 3 -->
+<path d="M706 426 H726" class="arrow-sm"/>
+
+<!-- Subcard Stage 3 -->
+<rect x="730" y="394" width="272" height="64" rx="10" class="subcard"/>
+<text x="744" y="418" class="subheading">Stage 3 · Q1–Q6 质量分布过滤</text>
+<text x="744" y="442" class="body-xs">剔除 35 篇 (Q1=6/Q2=10/Q6=19) · <tspan class="metric-accent-xs">41,174 篇</tspan></text>
+
+<!-- v2_curated metric pill -->
+<rect x="438" y="469" width="564" height="26" rx="6" class="pill-soft"/>
+<text x="720" y="486" text-anchor="middle" class="metric-accent">v2_curated 切片：80,478 chunks（−62.25%） · 索引总体积 159.19 MB（−62.00%）</text>
+
+<!-- Arrow from 03 -> 04 -->
+<path d="M720 506 V532" class="arrow"/>
+
+<!-- Arrow from v1_raw -> 04 -->
+<path d="M219 506 V592 H416" class="arrow"/>
+<text x="318" y="582" text-anchor="middle" class="arrow-label">v1_raw · 213,212 chunks</text>
+
+<!-- Row 4 Center: 04 Frozen TF-IDF + SVD -->
+<rect x="420" y="536" width="600" height="112" rx="14" class="card"/>
+<text x="448" y="569" class="heading">04  冻结嵌入 · TF-IDF + TruncatedSVD（128d）</text>
+<text x="448" y="598" class="body">L2 归一化 · 词表 24,617 / 30,000 · 训练 30,000 篇并排除全部 240 评测实体</text>
+<text x="448" y="625" class="body-sm">content_sha256 去重编码：293,690 条切片 → <tspan class="metric-accent">161,152</tspan> 次计算（省 132,538 次 · 零向量 0 / 0）</text>
+
+<!-- Arrow 04 -> 05 -->
+<path d="M720 648 V672" class="arrow"/>
+
+<!-- Arrow 04 -> Right Eval Card -->
+<path d="M1020 592 H1050" class="arrow"/>
+
+<!-- Right Card 1: 240 Frozen Queries Paired Eval -->
+<rect x="1054" y="446" width="334" height="202" rx="14" class="card"/>
+<text x="1076" y="477" class="section-tag">离线配对统计检验 · exact cosine</text>
+<text x="1076" y="506" class="heading-sm">240 题冻结配对评测</text>
+<text x="1076" y="533" class="body-sm">4 类 × 60 题 · 零 8-gram 重叠防泄漏</text>
+<text x="1076" y="556" class="body-sm">McNemar / Wilcoxon / Holm / 10k Bootstrap</text>
+<rect x="1076" y="570" width="290" height="26" rx="6" class="pill-soft"/>
+<text x="1221" y="587" text-anchor="middle" class="metric-accent">Recall@5：insufficient_evidence (p=1.0)</text>
+<text x="1076" y="616" class="body-sm">Dup@5 <tspan class="metric-accent">−36.50 pp</tspan> · MRR/NDCG 显著回落</text>
+<text x="1076" y="635" class="body-sm" style="fill:#64748b">离线 p95：66.48 → 33.68 ms（−32.80 ms）</text>
+
+<!-- Row 5 Left: Honest Summary Callout (not a pipeline stage) -->
+<rect x="52" y="676" width="334" height="114" rx="14" class="card-callout"/>
+<text x="76" y="703" class="section-tag-muted">实跑净变化对照（raw → curated）</text>
+<text x="76" y="728" class="body-sm">文档 / 切片：<tspan class="metric-dark">−61.86% / −62.25%</tspan></text>
+<text x="76" y="751" class="body-sm">索引体积：<tspan class="metric-dark">418.97 → 159.19 MB (−62.00%)</tspan></text>
+<text x="76" y="774" class="body-sm">Dup@5：<tspan class="metric-accent">49.25% → 12.75%（−36.50 pp）</tspan></text>
+
+<!-- Row 5 Center: 05 PostgreSQL 18.7 + pgvector HNSW -->
+<rect x="420" y="676" width="600" height="114" rx="14" class="card"/>
+<text x="448" y="709" class="heading">05  PostgreSQL 18.7 · pgvector 1.0.0 HNSW</text>
+<text x="448" y="738" class="body-sm">COPY 批量暂存 + 并行建索引（m=16, ef_c=64, ef_s=100）+ pg_trgm 1.6 混合检索</text>
+<text x="448" y="764" class="body-sm">raw 构建 47.21 s · curated 24.12 s · 双视图命中 Index Scan · 无扩展回退数组表</text>
+
+<!-- Arrow 05 -> Right Benchmark Card -->
+<path d="M1020 733 H1050" class="arrow"/>
+
+<!-- Right Card 2: 6-Way 10-Concurrency Benchmark -->
+<rect x="1054" y="676" width="334" height="114" rx="14" class="card"/>
+<text x="1076" y="706" class="heading-sm">6 组合 10 并发压测</text>
+<text x="1076" y="731" class="body-sm">100 预热 + 100 实测 · top_k=10 · 0 错误/串读</text>
+<text x="1076" y="754" class="metric-accent">dense p95 −69.8% · hybrid p95 −29.2%</text>
+<text x="1076" y="774" class="body-sm">hybrid 吞吐 35.11 → 52.60 RPS（+49.8%）</text>
+
+<!-- Arrows to Terminal Card 06 -->
+<path d="M720 790 V814" class="arrow"/>
+<path d="M1221 790 V848 H1024" class="arrow"/>
+<path d="M1388 547 H1408 V876 H1024" class="arrow"/>
+
+<!-- Row 6 Center: 06 Dark Terminal Card -->
+<rect x="420" y="818" width="600" height="86" rx="14" class="card-terminal"/>
+<text x="448" y="853" style="fill:#ffffff;font-size:19px;font-weight:700">06  FastAPI 检索 API 与双模 ECharts 门户</text>
+<text x="448" y="882" style="fill:#cde3df;font-size:13.5px">POST /v1/retrieval/search · /healthz 自动探测 · GitHub Pages 离线快照</text>
+
+<!-- Footer Honest Boundary -->
+<text x="52" y="936" class="footnote">边界：离线 240 题评测采用精确余弦点积以确保复现；在线 HNSW 近似误差与延迟独立压测。正式假设检验严格限定于主指标 hybrid Recall@5，未事后更换。</text>
+</svg>
