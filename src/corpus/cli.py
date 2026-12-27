@@ -7,6 +7,7 @@ import csv
 import json
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,11 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _log_step(msg: str) -> None:
+    ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+    print(f"[{ts} UTC] [rag-corpus] {msg}", file=sys.stderr, flush=True)
+
+
 def _cmd_run_all(args: argparse.Namespace) -> int:
     t_total = time.perf_counter()
     settings = Settings()
@@ -77,6 +83,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
 
     mode = "demo" if args.demo else "full"
     seed = args.seed
+    _log_step(f"Starting run-all (mode={mode}, seed={seed})")
 
     # 1. Ingest (read-only raw CSVs or deterministic PCG64 demo generator)
     t0 = time.perf_counter()
@@ -90,11 +97,13 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
             seed=seed,
         )
     ingest_sec = round(time.perf_counter() - t0, 4)
+    _log_step(f"Step 1/8 ingest done ({ingest_res.total_loaded_rows:,} rows) in {ingest_sec:.2f}s")
 
     # 2. Build frozen 240-query evaluation set BEFORE model fitting & governance inspection
     t0 = time.perf_counter()
     query_set = build_frozen_query_set(ingest_res.records, mode=mode, seed=seed)
     queryset_sec = round(time.perf_counter() - t0, 4)
+    _log_step(f"Step 2/8 frozen queryset done ({len(query_set.queries)} queries) in {queryset_sec:.2f}s")
 
     # 3. Four-stage deterministic governance + immutable Parquet warehouse
     gov = run_governance_pipeline(
@@ -106,6 +115,10 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
         persist_warehouse=True,
         run_exhaustive_audit=True,
     )
+    _log_step(
+        f"Step 3/8 governance done (raw_chunks={len(gov.raw_chunks):,}, curated_chunks={len(gov.curated_chunks):,}) "
+        f"in {gov.timings_sec.get('governance_total', 0.0):.2f}s"
+    )
 
     # 4. Fit frozen local TF-IDF+SVD(128) model excluding all 240 evaluation entities
     t0 = time.perf_counter()
@@ -116,6 +129,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
         seed=seed,
     )
     model_fit_sec = round(time.perf_counter() - t0, 4)
+    _log_step(f"Step 4/8 embedder fit done (model_id={embedder.model_id}) in {model_fit_sec:.2f}s")
 
     # 5. Connect store (PostgreSQL 18 dual adapter or local warehouse) & build A/B indexes
     store = create_store(
@@ -123,6 +137,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
         database_url=settings.database_url,
         sql_dir=settings.sql_dir,
     )
+    _log_step(f"Step 5/8 indexing & publishing to adapter={store.capabilities.adapter}...")
     idx_res = build_and_publish_indexes(
         gov=gov,
         embedder=embedder,
@@ -130,9 +145,11 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
         warehouse_dir=settings.warehouse_dir,
         persist_view_files=True,
     )
+    _log_step(f"Step 5/8 index+publish done in {idx_res.timings_sec.get('index_total', 0.0):.2f}s ({idx_res.timings_sec})")
 
     # 6. Verify incremental idempotency on same-batch re-run (optional check when requested)
     if args.verify_idempotency:
+        t_idem = time.perf_counter()
         rerun_idx = build_and_publish_indexes(
             gov=gov,
             embedder=embedder,
@@ -144,6 +161,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
         if inc["added_rows"] != 0 or inc["rechunked_docs"] != 0 or inc["recomputed_embeddings"] != 0:
             raise RuntimeError(f"Idempotency violation on same-batch rerun: {inc}")
         idx_res.index_summary["idempotent_rerun_verified"] = inc
+        _log_step(f"Step 6/8 idempotency verified (0 added/rechunked/recomputed) in {time.perf_counter() - t_idem:.2f}s")
 
     # 7. Save frozen queries (internal warehouse only — NEVER exported to portal_snapshot.json)
     qset_path = settings.warehouse_dir / gov.snapshot_id / "eval_queryset_private.json"
@@ -153,6 +171,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
     )
 
     # 8. Paired 240-query statistical evaluation (hybrid primary + dense/bm25 diagnostics)
+    t_eval = time.perf_counter()
     engine = RetrievalEngine(
         embedder=embedder,
         raw_view=idx_res.raw_view,
@@ -166,6 +185,7 @@ def _cmd_run_all(args: argparse.Namespace) -> int:
         n_resamples=args.bootstrap,
         seed=seed,
     )
+    _log_step(f"Step 7/8 paired evaluation done in {time.perf_counter() - t_eval:.2f}s")
 
     # 9. Export sanitized artifacts & portal_snapshot.json
     # Preserve existing benchmark block only if matching release_id, else null

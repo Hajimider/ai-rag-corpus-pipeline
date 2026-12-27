@@ -64,5 +64,17 @@ def test_live_postgres18_migrate_publish_idempotency_and_rollback(tmp_path: Path
     )
     gov2 = run_governance_pipeline(ing2, wh, tmp_path, parent_snapshot_id=gov1.snapshot_id, persist_warehouse=True, run_exhaustive_audit=False)
     build_and_publish_indexes(gov2, embedder, store, wh, persist_view_files=True)
+
+    # If native pgvector HNSW is enabled, verify online HNSW cosine search & index usability
+    if caps.has_vector:
+        assert caps.adapter == "pgvector_hnsw"
+        q_vec, is_zero = embedder.transform_query("transformer attention neural architecture optimization")
+        assert not is_zero
+        hits = store.search_hnsw(gov1.snapshot_id, "v2_curated", q_vec, top_k=5, ef_search=64)
+        assert len(hits) == 5
+        scores = [sc for _, sc in hits]
+        assert all(-1.0001 <= sc <= 1.0001 for sc in scores)
+        assert scores == sorted(scores, reverse=True)
+
     rolled = store.rollback_snapshot(gov1.snapshot_id)
     assert rolled["snapshot_id"] == gov1.snapshot_id

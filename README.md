@@ -47,15 +47,16 @@
 | Top-5 重复污染 `Dup@5`（Hybrid） | 49.25% | 12.75% | **−36.50 pp** |
 | 预设主指标 `Recall@5`（Hybrid） | 84.17% | 83.75% | −0.42 pp（Holm *p* = 1.000） |
 | `MRR@10` / `NDCG@10`（Hybrid） | 62.21% / 69.70% | 53.99% / 63.53% | −8.22 pp / −6.17 pp（显著下降） |
-| 并发压测 Hybrid p95 延迟（10 并发） | 142.44 ms | 87.88 ms | **−38.3%** |
-| 并发压测 Hybrid 吞吐量（10 并发） | 80.78 RPS | 134.82 RPS | **+66.9%** |
+| 并发压测 Hybrid p95 延迟（10 并发） | 324.82 ms | 229.89 ms | **−29.2%** |
+| 并发压测 Hybrid 吞吐量（10 并发） | 35.11 RPS | 52.60 RPS | **+49.8%** |
+| 并发压测 Dense p95 延迟（10 并发） | 525.72 ms | 158.90 ms | **−69.8%** |
 
 ### 对预设主指标与副作用的如实报告
 
 本项目在运行模型拟合和检索评测之前锁定主假设检验指标为 **Hybrid RRF 通道的 `Recall@5`**（显著性水平 α = 0.05）。实跑结果显示：
 
 - **主假设结论**：`Recall@5` 从 `84.17%` 变为 `83.75%`（Δ = `−0.42 pp`，分层配对 Bootstrap 95% CI `[−4.58, +3.75] pp`，McNemar 精确双侧检验 *p* = `1.000`，Holm 校正 *p* = `1.000`），判定为 **`insufficient_evidence`**，即现有样本不支持“去重后召回率提升”的结论。本文不事后更换主指标。
-- **工程与去冗余收益**：治理后 `Dup@5` 下降 **36.50 pp**（95% CI `[−38.25, −34.75] pp`），索引体积下降 **62.00%**，离线评测 Hybrid p95 延迟由 `42.96 ms` 降至 `19.78 ms`（−`23.18 ms`），10 并发压测三路检索延迟均明显缩短、错误率与跨版本串读数均为 `0`。
+- **工程与去冗余收益**：治理后 `Dup@5` 下降 **36.50 pp**（95% CI `[−38.25, −34.75] pp`），索引体积下降 **62.00%**，离线评测 Hybrid p95 延迟由 `66.48 ms` 降至 `33.68 ms`（−`32.80 ms`），10 并发压测三路检索延迟均明显缩短、错误率与跨版本串读数均为 `0`。
 - **排名指标回落解释**：去重后 `MRR@10`（−`8.22 pp`，Holm *p* = `0.00066`）与 `NDCG@10`（−`6.17 pp`，Holm *p* = `0.00081`）出现统计学显著下降。一个可能的解释是：在未去重索引中，同一目标论文的多个重复切片以更高概率同时挤入 RRF 前列候选池，抬高了首位命中排名，但代价是近半数 Top-5 槽位被重复内容占据（`Dup@5 = 49.25%`）。实际选型需在首位排名密度、上下文去冗余和存储成本之间权衡。
 
 ---
@@ -104,21 +105,21 @@
 ## 数据库适配与增量索引
 
 - **冻结嵌入模型**：`mdl_200fd35f02268018`（`tfidf_truncated_svd_l2`，128 维，词表 `24,617` / 上限 `30,000`，`min_df = 2`，`svd_n_iter = 5`，训练文档 `30,000` 篇，训练时排除全部 240 个评测实体；双视图零向量计数均为 `0`）。
-- **PostgreSQL 18 双适配**：迁移脚本在建表前探测 `vector` 与 `pg_trgm` 扩展。当前本地实跑环境为 **PostgreSQL 18.7**（`has_vector = false`，`has_pg_trgm = true`，`degraded_reason = "vector unavailable: FeatureNotSupported"`），因此自动切换至 `postgres_array_fallback` 适配器，使用标准 `DOUBLE PRECISION[]` 数组列并施加 128 维有限值 `CHECK` 约束（[`sql/003_fallback_array.sql`](sql/003_fallback_array.sql)）。仓库内置的 [`compose.yaml`](compose.yaml) 与 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 默认使用 `pgvector/pgvector:pg18` 镜像创建 HNSW 余弦索引（`m = 16, ef_construction = 64`，[`sql/002_pgvector_hnsw.sql`](sql/002_pgvector_hnsw.sql)）。
-- **增量缓存与墓碑审计**：入库前对双视图合计 `293,690` 条切片按 `content_sha256` 去重，首轮全量建库仅计算 **161,152** 次嵌入向量（避免 132,538 次重复编码）；相对前序演示快照记录墓碑 `raw 7,800` / `curated 5,800`。
+- **PostgreSQL 18 原生 HNSW 适配**：迁移脚本在建表前探测 `vector` 与 `pg_trgm` 扩展。当前本地实跑环境为 **PostgreSQL 18.7 + `pgvector 1.0.0` + `pg_trgm 1.6`**（`has_vector = true`，`has_pg_trgm = true`，`degraded_reason = null`），原生运行 `pgvector_hnsw` 适配器（`vector_cosine_ops, m = 16, ef_construction = 64, ef_search = 100`，[`sql/002_pgvector_hnsw.sql`](sql/002_pgvector_hnsw.sql)）。大批量 `>= 5,000` 条写入采用 `COPY` 暂存与延迟并行建 HNSW 索引策略：`idx_rag_vec_hnsw_raw`（213,212 条）构建耗时 `47.21 s`，`idx_rag_vec_hnsw_curated`（80,478 条）构建耗时 `24.12 s`，经 `EXPLAIN ANALYZE` 核验双视图均命中原生 HNSW `Index Scan`。仓库同时保留 [`sql/003_fallback_array.sql`](sql/003_fallback_array.sql) 作为无 `vector` 扩展环境下的 `DOUBLE PRECISION[]` 数组表自动回退兼容方案。
+- **增量缓存与墓碑审计**：入库前对双视图合计 `293,690` 条切片按 `content_sha256` 去重，首轮全量建库仅计算 **161,152** 次嵌入向量（避免 132,538 次重复编码）；首轮全量干净建库墓碑计数为 `raw 0` / `curated 0`。
 
 ### 6 组合 10 并发压测结果
 
-测试协议：`100` 次预热 + `100` 次实测、`10` 并发、`top_k = 10`、`seed = 2026`，环境 Python `3.10.22` / Windows / `12` 核；全部 6 组合错误率为 `0.0%`，跨版本串读数为 `0`。
+测试协议：`pgvector_hnsw` 原生适配器下 `100` 次预热 + `100` 次实测、`10` 并发、`top_k = 10`、`seed = 2026`，环境 Python `3.10.22` / Windows / `12` 核；全部 6 组合错误率为 `0.0%`，跨版本串读数为 `0`。
 
 | 语料视图 | 检索模式 | p50 (ms) | p95 (ms) | p99 (ms) | 吞吐 (RPS) | 错误率 | 串读数 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `raw` | `dense` | 77.34 | 194.48 | 206.66 | 111.89 | 0.0% | 0 |
-| `curated` | `dense` | 51.97 | 65.29 | 67.71 | 189.64 | 0.0% | 0 |
-| `raw` | `bm25` | 53.94 | 64.80 | 69.65 | 180.97 | 0.0% | 0 |
-| `curated` | `bm25` | 31.90 | 39.44 | 46.23 | 306.14 | 0.0% | 0 |
-| `raw` | `hybrid` | 122.76 | 142.44 | 154.26 | 80.78 | 0.0% | 0 |
-| `curated` | `hybrid` | 72.39 | 87.88 | 92.13 | 134.82 | 0.0% | 0 |
+| `raw` | `dense` | 179.58 | 525.72 | 551.99 | 46.96 | 0.0% | 0 |
+| `curated` | `dense` | 132.81 | 158.90 | 176.98 | 74.19 | 0.0% | 0 |
+| `raw` | `bm25` | 129.33 | 161.09 | 169.06 | 74.53 | 0.0% | 0 |
+| `curated` | `bm25` | 98.42 | 125.29 | 143.27 | 99.46 | 0.0% | 0 |
+| `raw` | `hybrid` | 282.47 | 324.82 | 337.30 | 35.11 | 0.0% | 0 |
+| `curated` | `hybrid` | 189.94 | 229.89 | 234.54 | 52.60 | 0.0% | 0 |
 
 ---
 
@@ -165,7 +166,7 @@ rag-corpus serve --host 127.0.0.1 --port 8000
 # 8. 使用 Docker Compose 拉起 pgvector/pgvector:pg18 + 迁移 + 演示流水线 + API
 docker compose up --build
 
-# 9. 代码检查与单元测试（连接 DATABASE_URL 后全部 22 项通过；未配置时 21 passed, 1 skipped）
+# 9. 代码检查与单元测试（真实 PostgreSQL 18.7 + pgvector 1.0.0 下全部 22 passed，含原生 search_hnsw 集成测试；未配置 DATABASE_URL 时 21 passed, 1 skipped）
 python -m ruff check .
 python -m pytest -q
 ```

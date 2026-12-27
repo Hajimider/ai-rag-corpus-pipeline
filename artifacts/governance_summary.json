@@ -70,10 +70,10 @@
       "total_stage2_compression_ratio": 0.618276,
       "lsh_buckets": {
         "eligible_docs": 41242,
-        "skipped_short_docs": 0,
-        "non_trivial_buckets": 275,
-        "max_bucket_size": 2,
         "large_buckets_gt_32": 0,
+        "max_bucket_size": 2,
+        "non_trivial_buckets": 275,
+        "skipped_short_docs": 0,
         "unique_candidate_pairs": 55
       },
       "verified_accepted_pairs": 33,
@@ -82,6 +82,11 @@
       "max_cluster_size": 14,
       "cluster_size_histogram": {
         "1": 2218,
+        "10": 40,
+        "11": 2,
+        "12": 5,
+        "13": 1,
+        "14": 1,
         "2": 27046,
         "3": 1543,
         "4": 7882,
@@ -89,25 +94,20 @@
         "6": 1617,
         "7": 109,
         "8": 247,
-        "9": 12,
-        "10": 40,
-        "11": 2,
-        "12": 5,
-        "13": 1,
-        "14": 1
+        "9": 12
       },
       "boundary_audit_counts": {
-        "band_075_080_total": 8,
         "band_075_080_sampled": 8,
-        "band_080_085_total": 9,
-        "band_080_085_sampled": 9
+        "band_075_080_total": 8,
+        "band_080_085_sampled": 9,
+        "band_080_085_total": 9
       },
       "exhaustive_500_recall": {
-        "sample_docs": 500,
-        "true_pairs_above_threshold": 0,
         "captured_by_lsh": 0,
+        "estimable": false,
         "recall": null,
-        "estimable": false
+        "sample_docs": 500,
+        "true_pairs_above_threshold": 0
       }
     },
     "stage3_quality": {
@@ -223,18 +223,18 @@
     },
     "stage4_chunking": {
       "chunk_chars": 900,
+      "chunk_compression_ratio": 0.622545,
+      "curated_chunks": 80478,
+      "curated_hard_cuts": 113,
+      "curated_post_chunk_tokens": 9552848,
+      "curated_pre_chunk_tokens": 8507913,
       "overlap": 150,
-      "rule_version": "unicode_c900_o150_v1",
       "raw_chunks": 213212,
       "raw_hard_cuts": 324,
       "raw_non_indexable_docs": 0,
-      "raw_pre_chunk_tokens": 22555726,
       "raw_post_chunk_tokens": 25353839,
-      "curated_chunks": 80478,
-      "curated_hard_cuts": 113,
-      "curated_pre_chunk_tokens": 8507913,
-      "curated_post_chunk_tokens": 9552848,
-      "chunk_compression_ratio": 0.622545
+      "raw_pre_chunk_tokens": 22555726,
+      "rule_version": "unicode_c900_o150_v1"
     }
   },
   "index": {
@@ -251,11 +251,11 @@
       "train_sample_digest": "fff37364f288a740"
     },
     "adapter": {
-      "adapter": "postgres_array_fallback",
+      "adapter": "pgvector_hnsw",
       "pg_version": "18.7",
-      "has_vector": false,
+      "has_vector": true,
       "has_pg_trgm": true,
-      "degraded_reason": "vector unavailable: FeatureNotSupported"
+      "degraded_reason": null
     },
     "v1_raw": {
       "chunk_count": 213212,
@@ -295,24 +295,24 @@
       "recomputed_embeddings": 161152,
       "cache_hits": 0,
       "cache_hit_ratio": 0.0,
-      "tombstoned_raw_chunks": 7800,
-      "tombstoned_curated_chunks": 5800
+      "tombstoned_raw_chunks": 0,
+      "tombstoned_curated_chunks": 0
     }
   },
   "timings_sec": {
-    "ingest": 8.3084,
-    "queryset_build": 15.6242,
-    "stage1_normalize_pii": 295.4681,
-    "stage2_dedup_lsh": 105.1799,
-    "stage3_quality": 53.2668,
-    "stage4_chunking": 66.8743,
-    "warehouse_persist": 19.5173,
-    "governance_total": 540.3069,
-    "model_fit": 25.3097,
-    "embedding_and_cache": 232.9654,
-    "build_bm25_and_matrices": 81.9973,
-    "store_publish": 138.9304,
-    "index_total": 466.0004,
-    "total_pipeline_sec": 1231.2493
+    "ingest": 30.2923,
+    "queryset_build": 52.8789,
+    "stage1_normalize_pii": 310.906,
+    "stage2_dedup_lsh": 107.6479,
+    "stage3_quality": 43.14,
+    "stage4_chunking": 55.0474,
+    "warehouse_persist": 2.4913,
+    "governance_total": 519.2334,
+    "model_fit": 22.4735,
+    "embedding_and_cache": 82.5127,
+    "build_bm25_and_matrices": 67.7085,
+    "store_publish": 297.5527,
+    "index_total": 457.2983,
+    "total_pipeline_sec": 1209.9423
   }
 }

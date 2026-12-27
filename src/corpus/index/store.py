@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
+import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -13,6 +17,9 @@ import numpy as np
 
 from corpus.config import EMBED_DIM
 from corpus.governance.chunking import ChunkRecord
+
+HNSW_BULK_REBUILD_THRESHOLD = 5000
+COPY_BATCH_SIZE = 10000
 
 
 @dataclass
@@ -275,6 +282,7 @@ class PostgresCorpusStore(LocalWarehouseStore):
     def __init__(self, database_url: str, warehouse_dir: Path) -> None:
         super().__init__(warehouse_dir=warehouse_dir)
         self.database_url = database_url
+        self.last_bulk_timings: dict[str, float] = {}
         self.capabilities = BackendCapabilities(
             adapter="postgres_array_fallback",
             pg_version=None,
@@ -282,6 +290,31 @@ class PostgresCorpusStore(LocalWarehouseStore):
             has_pg_trgm=False,
             degraded_reason="Not yet probed; run migrate() to probe PostgreSQL 18 extensions",
         )
+
+    @staticmethod
+    def _log_progress(msg: str) -> None:
+        ts = datetime.now(timezone.utc).strftime("%H:%M:%S")
+        print(f"[{ts} UTC] [pg-store] {msg}", file=sys.stderr, flush=True)
+
+    @staticmethod
+    def _copy_rows(
+        cur: Any,
+        table_name: str,
+        columns: tuple[str, ...],
+        rows: list[tuple[Any, ...]],
+        batch_size: int = COPY_BATCH_SIZE,
+    ) -> None:
+        """Bulk-load non-null rows into a table/TEMP TABLE via PostgreSQL COPY FROM STDIN (CSV)."""
+        if not rows:
+            return
+        cols_sql = ", ".join(columns)
+        copy_sql = f"COPY {table_name} ({cols_sql}) FROM STDIN WITH (FORMAT csv)"
+        for start in range(0, len(rows), batch_size):
+            buf = io.StringIO()
+            writer = csv.writer(buf, quoting=csv.QUOTE_ALL, lineterminator="\n")
+            writer.writerows(rows[start : start + batch_size])
+            buf.seek(0)
+            cur.copy_expert(copy_sql, buf)
 
     def _connect(self):
         import psycopg2
@@ -389,8 +422,7 @@ class PostgresCorpusStore(LocalWarehouseStore):
                     )
                     for sha, raw_vec in cur.fetchall():
                         if isinstance(raw_vec, str):
-                            vals = [float(x) for x in raw_vec.strip("[]").split(",")]
-                            found[sha] = np.asarray(vals, dtype=np.float32)
+                            found[sha] = np.fromstring(raw_vec.strip("[]"), sep=",", dtype=np.float32)
                         else:
                             found[sha] = np.asarray(raw_vec, dtype=np.float32)
         finally:
@@ -404,37 +436,64 @@ class PostgresCorpusStore(LocalWarehouseStore):
     ) -> int:
         if not new_embeddings:
             return 0
-        from psycopg2.extras import execute_values
+        t0 = time.perf_counter()
 
         # Validate finiteness before DB write
-        rows = []
+        rows: list[tuple[Any, ...]] = []
         for sha in sorted(new_embeddings.keys()):
             vec = np.asarray(new_embeddings[sha], dtype=np.float32)
             if vec.shape != (EMBED_DIM,) or not np.all(np.isfinite(vec)):
                 raise ValueError(f"Invalid embedding vector for {sha}: shape={vec.shape}")
             is_zero = bool(np.linalg.norm(vec) < 1e-12)
+            vals = vec.tolist()
             if self.capabilities.has_vector:
-                vec_param: Any = "[" + ",".join(f"{float(v):.7g}" for v in vec) + "]"
+                vec_param = "[" + ",".join(f"{v:.7g}" for v in vals) + "]"
             else:
-                vec_param = [float(v) for v in vec]
+                vec_param = "{" + ",".join(f"{v:.7g}" for v in vals) + "}"
             rows.append((model_id, sha, EMBED_DIM, is_zero, vec_param))
 
         col = "embedding_vec" if self.capabilities.has_vector else "embedding_arr"
-        sql = (
-            f"INSERT INTO rag.embeddings (model_id, content_sha256, dim, is_zero_vector, {col}) "
-            f"VALUES %s ON CONFLICT (model_id, content_sha256) DO NOTHING"
-        )
+        col_type = f"vector({EMBED_DIM})" if self.capabilities.has_vector else "DOUBLE PRECISION[]"
         conn = self._connect()
         try:
             with conn.cursor() as cur:
-                for i in range(0, len(rows), 2000):
-                    execute_values(cur, sql, rows[i : i + 2000], page_size=1000)
+                cur.execute("SET LOCAL work_mem = '128MB'")
+                cur.execute(
+                    f"""
+                    CREATE TEMP TABLE _tmp_embeddings (
+                        model_id TEXT NOT NULL,
+                        content_sha256 TEXT NOT NULL,
+                        dim INTEGER NOT NULL,
+                        is_zero_vector BOOLEAN NOT NULL,
+                        embedding_col {col_type} NOT NULL
+                    ) ON COMMIT DROP
+                    """
+                )
+                self._copy_rows(
+                    cur,
+                    "_tmp_embeddings",
+                    ("model_id", "content_sha256", "dim", "is_zero_vector", "embedding_col"),
+                    rows,
+                )
+                cur.execute(
+                    f"""
+                    INSERT INTO rag.embeddings (model_id, content_sha256, dim, is_zero_vector, {col})
+                    SELECT model_id, content_sha256, dim, is_zero_vector, embedding_col
+                    FROM _tmp_embeddings
+                    ON CONFLICT (model_id, content_sha256) DO NOTHING
+                    """
+                )
             conn.commit()
         except Exception:
             conn.rollback()
             raise
         finally:
             conn.close()
+
+        pg_sec = round(time.perf_counter() - t0, 4)
+        self.last_bulk_timings["pg_upsert_embeddings_sec"] = pg_sec
+        if len(rows) >= HNSW_BULK_REBUILD_THRESHOLD:
+            self._log_progress(f"COPY+UPSERT rag.embeddings ({len(rows):,} vectors) in {pg_sec:.2f}s")
 
         # Keep local mirror updated as well
         super().upsert_embeddings(model_id, new_embeddings)
@@ -454,11 +513,15 @@ class PostgresCorpusStore(LocalWarehouseStore):
         embeddings_by_sha: dict[str, np.ndarray],
         incremental_summary: dict[str, Any],
     ) -> dict[str, Any]:
-        from psycopg2.extras import Json, execute_values
+        from psycopg2.extras import Json
 
+        t_pub = time.perf_counter()
+        timings: dict[str, float] = {}
         conn = self._connect()
         try:
             with conn.cursor() as cur:
+                cur.execute("SET LOCAL work_mem = '128MB'")
+
                 # 1. Insert or update snapshot row
                 cur.execute(
                     """
@@ -484,88 +547,227 @@ class PostgresCorpusStore(LocalWarehouseStore):
                     ),
                 )
 
-                # 2. Upsert chunks & membership (including tombstones relative to parent)
+                # 2. Upsert chunks, membership, and native pgvector HNSW entries
                 all_chunks = raw_chunks + curated_chunks
-                chunk_rows = [
-                    (
-                        c.chunk_id,
-                        c.corpus_version,
-                        c.doc_id,
-                        c.canonical_doc_id,
-                        c.ordinal,
-                        c.char_start,
-                        c.char_end,
-                        c.hard_cut,
-                        c.redacted_title,
-                        c.redacted_text,
-                        c.content_sha256,
+                skip_bulk_upsert = False
+                if incremental_summary.get("is_idempotent_rerun"):
+                    cur.execute(
+                        """
+                        SELECT COUNT(*) FROM rag.membership
+                        WHERE snapshot_id = %s AND is_visible = TRUE AND is_tombstone = FALSE
+                        """,
+                        (snapshot_id,),
                     )
-                    for c in all_chunks
-                ]
-                for i in range(0, len(chunk_rows), 2000):
-                    execute_values(
+                    if int(cur.fetchone()[0]) == len(all_chunks):
+                        skip_bulk_upsert = True
+
+                inserted_vec_rows = 0
+                if not skip_bulk_upsert:
+                    is_large_batch = len(all_chunks) >= HNSW_BULK_REBUILD_THRESHOLD
+
+                    # 2a. Bulk COPY rag.chunks via TEMP TABLE
+                    t0 = time.perf_counter()
+                    chunk_rows = [
+                        (
+                            c.chunk_id,
+                            c.corpus_version,
+                            c.doc_id,
+                            c.canonical_doc_id,
+                            c.ordinal,
+                            c.char_start,
+                            c.char_end,
+                            c.hard_cut,
+                            c.redacted_title,
+                            c.redacted_text,
+                            c.content_sha256,
+                        )
+                        for c in all_chunks
+                    ]
+                    cur.execute("CREATE TEMP TABLE _tmp_chunks (LIKE rag.chunks) ON COMMIT DROP")
+                    self._copy_rows(
                         cur,
+                        "_tmp_chunks",
+                        (
+                            "chunk_id",
+                            "corpus_version",
+                            "doc_id",
+                            "canonical_doc_id",
+                            "ordinal",
+                            "char_start",
+                            "char_end",
+                            "hard_cut",
+                            "redacted_title",
+                            "redacted_text",
+                            "content_sha256",
+                        ),
+                        chunk_rows,
+                    )
+                    deferred_trgm_build = False
+                    if self.capabilities.has_pg_trgm and is_large_batch:
+                        cur.execute(
+                            """
+                            SELECT COUNT(*) FROM _tmp_chunks t
+                            WHERE NOT EXISTS (SELECT 1 FROM rag.chunks c WHERE c.chunk_id = t.chunk_id)
+                            """
+                        )
+                        if int(cur.fetchone()[0]) >= HNSW_BULK_REBUILD_THRESHOLD:
+                            cur.execute("DROP INDEX IF EXISTS rag.idx_rag_chunks_title_trgm")
+                            deferred_trgm_build = True
+                    cur.execute(
                         """
                         INSERT INTO rag.chunks
                           (chunk_id, corpus_version, doc_id, canonical_doc_id, ordinal,
                            char_start, char_end, hard_cut, redacted_title, redacted_text, content_sha256)
-                        VALUES %s
+                        SELECT chunk_id, corpus_version, doc_id, canonical_doc_id, ordinal,
+                               char_start, char_end, hard_cut, redacted_title, redacted_text, content_sha256
+                        FROM _tmp_chunks
                         ON CONFLICT (chunk_id) DO NOTHING
-                        """,
-                        chunk_rows[i : i + 2000],
-                        page_size=1000,
+                        """
                     )
-
-                for view, chunks in (("v1_raw", raw_chunks), ("v2_curated", curated_chunks)):
-                    new_ids = {c.chunk_id for c in chunks}
-                    prev_ids: set[str] = set()
-                    if parent_snapshot_id:
+                    if deferred_trgm_build:
+                        cur.execute("SET LOCAL maintenance_work_mem = '1GB'")
                         cur.execute(
                             """
-                            SELECT chunk_id FROM rag.membership
-                            WHERE snapshot_id = %s AND corpus_version = %s
-                              AND is_visible = TRUE AND is_tombstone = FALSE
-                            """,
-                            (parent_snapshot_id, view),
-                        )
-                        prev_ids = {r[0] for r in cur.fetchall()}
-
-                    mem_rows = [(snapshot_id, view, cid, True, False) for cid in new_ids]
-                    for tomb_cid in sorted(prev_ids - new_ids):
-                        mem_rows.append((snapshot_id, view, tomb_cid, False, True))
-
-                    for i in range(0, len(mem_rows), 2000):
-                        execute_values(
-                            cur,
+                            CREATE INDEX IF NOT EXISTS idx_rag_chunks_title_trgm
+                                ON rag.chunks
+                                USING gin (redacted_title gin_trgm_ops)
                             """
-                            INSERT INTO rag.membership
-                              (snapshot_id, corpus_version, chunk_id, is_visible, is_tombstone)
-                            VALUES %s
-                            ON CONFLICT (snapshot_id, corpus_version, chunk_id) DO NOTHING
-                            """,
-                            mem_rows[i : i + 2000],
-                            page_size=1000,
+                        )
+                    timings["pg_copy_chunks_sec"] = round(time.perf_counter() - t0, 4)
+                    if is_large_batch:
+                        self._log_progress(
+                            f"COPY+INSERT rag.chunks ({len(chunk_rows):,} rows) in {timings['pg_copy_chunks_sec']:.2f}s"
                         )
 
-                    # Populate pgvector HNSW table if native vector extension is active
+                    # 2b. Bulk COPY rag.membership (active + tombstones) via TEMP TABLE
+                    t0 = time.perf_counter()
+                    mem_rows: list[tuple[Any, ...]] = []
+                    for view, chunks in (("v1_raw", raw_chunks), ("v2_curated", curated_chunks)):
+                        new_ids = {c.chunk_id for c in chunks}
+                        prev_ids: set[str] = set()
+                        if parent_snapshot_id:
+                            cur.execute(
+                                """
+                                SELECT chunk_id FROM rag.membership
+                                WHERE snapshot_id = %s AND corpus_version = %s
+                                  AND is_visible = TRUE AND is_tombstone = FALSE
+                                """,
+                                (parent_snapshot_id, view),
+                            )
+                            prev_ids = {r[0] for r in cur.fetchall()}
+
+                        mem_rows.extend((snapshot_id, view, cid, True, False) for cid in new_ids)
+                        for tomb_cid in sorted(prev_ids - new_ids):
+                            mem_rows.append((snapshot_id, view, tomb_cid, False, True))
+
+                    cur.execute("CREATE TEMP TABLE _tmp_membership (LIKE rag.membership) ON COMMIT DROP")
+                    self._copy_rows(
+                        cur,
+                        "_tmp_membership",
+                        ("snapshot_id", "corpus_version", "chunk_id", "is_visible", "is_tombstone"),
+                        mem_rows,
+                    )
+                    cur.execute(
+                        """
+                        INSERT INTO rag.membership
+                          (snapshot_id, corpus_version, chunk_id, is_visible, is_tombstone)
+                        SELECT snapshot_id, corpus_version, chunk_id, is_visible, is_tombstone
+                        FROM _tmp_membership
+                        ON CONFLICT (snapshot_id, corpus_version, chunk_id) DO NOTHING
+                        """
+                    )
+                    timings["pg_copy_membership_sec"] = round(time.perf_counter() - t0, 4)
+                    if is_large_batch:
+                        self._log_progress(
+                            f"COPY+INSERT rag.membership ({len(mem_rows):,} rows) in {timings['pg_copy_membership_sec']:.2f}s"
+                        )
+
+                    # 2c. Populate pgvector HNSW table; drop & parallel-rebuild HNSW only when >= 5,000 new vectors
                     if self.capabilities.has_vector:
-                        vec_rows = []
-                        for c in chunks:
-                            vec = embeddings_by_sha.get(c.content_sha256)
-                            if vec is not None and np.linalg.norm(vec) >= 1e-12:
-                                vec_str = "[" + ",".join(f"{float(v):.7g}" for v in vec) + "]"
-                                vec_rows.append((snapshot_id, view, c.chunk_id, model_id, vec_str))
-                        for i in range(0, len(vec_rows), 2000):
-                            execute_values(
-                                cur,
+                        t0 = time.perf_counter()
+                        cur.execute(
+                            """
+                            CREATE TEMP TABLE _tmp_vec_entries ON COMMIT DROP AS
+                            SELECT m.snapshot_id, m.corpus_version, m.chunk_id, e.model_id, e.embedding_vec
+                            FROM rag.membership m
+                            JOIN rag.chunks c ON c.chunk_id = m.chunk_id
+                            JOIN rag.embeddings e
+                              ON e.model_id = %s
+                             AND e.content_sha256 = c.content_sha256
+                            WHERE m.snapshot_id = %s
+                              AND m.is_visible = TRUE
+                              AND m.is_tombstone = FALSE
+                              AND e.is_zero_vector = FALSE
+                              AND e.embedding_vec IS NOT NULL
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM rag.vector_index_entries v
+                                  WHERE v.snapshot_id = m.snapshot_id
+                                    AND v.corpus_version = m.corpus_version
+                                    AND v.chunk_id = m.chunk_id
+                              )
+                            """,
+                            (model_id, snapshot_id),
+                        )
+                        pending_vec_rows = max(0, cur.rowcount)
+                        deferred_hnsw_build = pending_vec_rows >= HNSW_BULK_REBUILD_THRESHOLD
+
+                        if pending_vec_rows > 0:
+                            if deferred_hnsw_build:
+                                cur.execute("DROP INDEX IF EXISTS rag.idx_rag_vec_hnsw_raw")
+                                cur.execute("DROP INDEX IF EXISTS rag.idx_rag_vec_hnsw_curated")
+
+                            cur.execute(
                                 """
                                 INSERT INTO rag.vector_index_entries
                                   (snapshot_id, corpus_version, chunk_id, model_id, embedding_vec)
-                                VALUES %s
-                                ON CONFLICT (snapshot_id, corpus_version, chunk_id) DO NOTHING
-                                """,
-                                vec_rows[i : i + 2000],
-                                page_size=1000,
+                                SELECT snapshot_id, corpus_version, chunk_id, model_id, embedding_vec
+                                FROM _tmp_vec_entries
+                                ON CONFLICT (snapshot_id, corpus_version, chunk_id) DO UPDATE
+                                  SET model_id = EXCLUDED.model_id,
+                                      embedding_vec = EXCLUDED.embedding_vec
+                                """
+                            )
+                            inserted_vec_rows = max(0, cur.rowcount)
+                        timings["pg_insert_vector_entries_sec"] = round(time.perf_counter() - t0, 4)
+                        if is_large_batch:
+                            self._log_progress(
+                                f"INSERT rag.vector_index_entries ({inserted_vec_rows:,} vectors, deferred_hnsw={deferred_hnsw_build}) "
+                                f"in {timings['pg_insert_vector_entries_sec']:.2f}s"
+                            )
+
+                        if deferred_hnsw_build:
+                            t_hnsw = time.perf_counter()
+                            cur.execute("SET LOCAL maintenance_work_mem = '1GB'")
+                            cur.execute("SET LOCAL max_parallel_maintenance_workers = 4")
+                            t_raw = time.perf_counter()
+                            cur.execute(
+                                """
+                                CREATE INDEX idx_rag_vec_hnsw_raw
+                                    ON rag.vector_index_entries
+                                    USING hnsw (embedding_vec vector_cosine_ops)
+                                    WITH (m = 16, ef_construction = 64)
+                                    WHERE corpus_version = 'v1_raw'
+                                """
+                            )
+                            timings["pg_hnsw_build_raw_sec"] = round(time.perf_counter() - t_raw, 4)
+                            self._log_progress(
+                                f"CREATE INDEX idx_rag_vec_hnsw_raw in {timings['pg_hnsw_build_raw_sec']:.2f}s"
+                            )
+                            t_cur = time.perf_counter()
+                            cur.execute(
+                                """
+                                CREATE INDEX idx_rag_vec_hnsw_curated
+                                    ON rag.vector_index_entries
+                                    USING hnsw (embedding_vec vector_cosine_ops)
+                                    WITH (m = 16, ef_construction = 64)
+                                    WHERE corpus_version = 'v2_curated'
+                                """
+                            )
+                            timings["pg_hnsw_build_curated_sec"] = round(time.perf_counter() - t_cur, 4)
+                            timings["pg_hnsw_build_total_sec"] = round(time.perf_counter() - t_hnsw, 4)
+                            self._log_progress(
+                                f"CREATE INDEX idx_rag_vec_hnsw_curated in {timings['pg_hnsw_build_curated_sec']:.2f}s "
+                                f"(total HNSW build {timings['pg_hnsw_build_total_sec']:.2f}s)"
                             )
 
                 # 3. Atomically update A/B release pointer
@@ -591,11 +793,22 @@ class PostgresCorpusStore(LocalWarehouseStore):
                     (snapshot_id, prev_active),
                 )
             conn.commit()
+            if self.capabilities.has_vector and inserted_vec_rows > 0:
+                t_an = time.perf_counter()
+                with conn.cursor() as cur:
+                    cur.execute("ANALYZE rag.chunks")
+                    cur.execute("ANALYZE rag.membership")
+                    cur.execute("ANALYZE rag.vector_index_entries")
+                conn.commit()
+                timings["pg_analyze_sec"] = round(time.perf_counter() - t_an, 4)
         except Exception:
             conn.rollback()
             raise
         finally:
             conn.close()
+
+        timings["pg_publish_total_sec"] = round(time.perf_counter() - t_pub, 4)
+        self.last_bulk_timings.update(timings)
 
         return super().publish_snapshot(
             snapshot_id=snapshot_id,
@@ -719,18 +932,24 @@ class PostgresCorpusStore(LocalWarehouseStore):
         """Online pgvector HNSW approximate cosine search (only when has_vector=True)."""
         if not self.capabilities.has_vector:
             raise RuntimeError("HNSW search requested while pgvector extension is unavailable.")
-        vec_str = "[" + ",".join(f"{float(v):.7g}" for v in query_vec) + "]"
+        vec_str = "[" + ",".join(f"{v:.7g}" for v in np.asarray(query_vec, dtype=np.float32).tolist()) + "]"
+        ef_val = max(int(ef_search), int(top_k))
         conn = self._connect()
         try:
             with conn.cursor() as cur:
-                cur.execute(f"SET LOCAL hnsw.ef_search = {int(ef_search)}")
+                cur.execute(f"SET LOCAL hnsw.ef_search = {ef_val}")
                 cur.execute(
                     """
-                    SELECT chunk_id, 1.0 - (embedding_vec <=> %s::vector) AS cos_sim
-                    FROM rag.vector_index_entries
-                    WHERE snapshot_id = %s AND corpus_version = %s
-                    ORDER BY embedding_vec <=> %s::vector ASC, chunk_id ASC
-                    LIMIT %s
+                    WITH ann AS (
+                        SELECT chunk_id, (embedding_vec <=> %s::vector) AS dist
+                        FROM rag.vector_index_entries
+                        WHERE snapshot_id = %s AND corpus_version = %s
+                        ORDER BY embedding_vec <=> %s::vector ASC
+                        LIMIT %s
+                    )
+                    SELECT chunk_id, 1.0 - dist AS cos_sim
+                    FROM ann
+                    ORDER BY dist ASC, chunk_id ASC
                     """,
                     (vec_str, snapshot_id, corpus_version, vec_str, int(top_k)),
                 )

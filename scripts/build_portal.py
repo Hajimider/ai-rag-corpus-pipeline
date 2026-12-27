@@ -1172,10 +1172,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
         <!-- VIEW 3: BENCHMARK -->
         <section class="view-panel" id="panel-benchmark" role="tabpanel">
-          <div class="banner banner-amber" id="pg-banner">
+          <div class="banner banner-teal" id="pg-banner">
             <div class="banner-top">
-              <div class="banner-title" id="pg-banner-title">PostgreSQL 18 双适配状态</div>
-              <span class="chip chip-amber" id="pg-adapter-chip">-</span>
+              <div class="banner-title" id="pg-banner-title">PostgreSQL 18 原生 pgvector HNSW 已启用</div>
+              <span class="chip chip-teal" id="pg-adapter-chip">-</span>
             </div>
             <p class="banner-body" id="pg-banner-body"></p>
             <div class="stat-strip" id="pg-banner-strip"></div>
@@ -1939,8 +1939,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             "在 240 道冻结配对查询上，Recall@5 由 v1_raw 的 " + fmtPct(ov.recall_at_5.a_raw) +
             " 变为 v2_curated 的 " + fmtPct(ov.recall_at_5.b_curated) +
             "（Δ = " + fmtPP(ps.delta_b_minus_a) + "，95% Bootstrap CI [" + fmtPP(ps.ci95_low) + ", " + fmtPP(ps.ci95_high) +
-            "]，Holm p = " + fmtP(ps.holm_p) + "），无充足统计证据表明召回率上升。不事后更换主指标；同时需如实权衡：Top-5 重复污染 Dup@5 下降 36.50 pp、索引体积减少 62.00%、离线 p95 延迟降低 23.18 ms，但 MRR@10（-8.22 pp, Holm p = " +
-            fmtP(stats.tests.mrr_at_10.holm_p) + "）与 NDCG@10（-6.17 pp, Holm p = " +
+            "]，Holm p = " + fmtP(ps.holm_p) + "），无充足统计证据表明召回率上升。不事后更换主指标；同时需如实权衡：Top-5 重复污染 Dup@5 下降 " +
+            fmtNum(Math.abs(ov.dup_at_5.delta_b_minus_a) * 100, 2) + " pp、索引体积减少 " +
+            fmtPct(SNAP.index.index_volume_compression_ratio) + "、离线 p95 延迟降低 " +
+            fmtNum(Math.abs(ov.latency_p95_ms.delta_b_minus_a), 2) + " ms，但 MRR@10（" +
+            fmtPP(ov.mrr_at_10.delta_b_minus_a) + ", Holm p = " +
+            fmtP(stats.tests.mrr_at_10.holm_p) + "）与 NDCG@10（" +
+            fmtPP(ov.ndcg_at_10.delta_b_minus_a) + ", Holm p = " +
             fmtP(stats.tests.ndcg_at_10.holm_p) + "）显著下降。";
         } else {
           verdictTitle.textContent = "诊断通道观察：" + mode.toUpperCase() + " Recall@5（探索性）";
@@ -1948,15 +1953,23 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           verdictChip.className = "chip chip-amber";
           verdictBody.textContent =
             mode === "dense"
-              ? "纯稠密检索受 128 维本地 TF-IDF+SVD 表征上限约束，Recall@5 绝对值偏低（4.17% → 5.83%，Δ = +1.67 pp，McNemar p = 0.125）；去重后 Dup@5 由 46.83% 降至 3.83%（-43.00 pp），MRR@10 与 NDCG@10 呈现探索性正向变化。"
-              : "纯 BM25 词频匹配在冻结词项查询上接近饱和（Recall@5 双方均为 100.00%），未出现召回差异；治理后 Dup@5 由 64.83% 降至 22.67%（-42.17 pp），离线 p95 延迟由 12.33 ms 降至 3.99 ms。";
+              ? "纯稠密检索受 128 维本地 TF-IDF+SVD 表征上限约束，Recall@5 绝对值偏低（" +
+                fmtPct(ov.recall_at_5.a_raw) + " → " + fmtPct(ov.recall_at_5.b_curated) +
+                "，Δ = " + fmtPP(ov.recall_at_5.delta_b_minus_a) + "，McNemar p = " + fmtP(stats.tests.hit_at_5.p_value) +
+                "）；去重后 Dup@5 由 " + fmtPct(ov.dup_at_5.a_raw) + " 降至 " + fmtPct(ov.dup_at_5.b_curated) +
+                "（" + fmtPP(ov.dup_at_5.delta_b_minus_a) + "），MRR@10 与 NDCG@10 呈现探索性正向变化。"
+              : "纯 BM25 词频匹配在冻结词项查询上接近饱和（Recall@5 双方均为 " + fmtPct(ov.recall_at_5.b_curated) +
+                "），未出现召回差异；治理后 Dup@5 由 " + fmtPct(ov.dup_at_5.a_raw) + " 降至 " + fmtPct(ov.dup_at_5.b_curated) +
+                "（" + fmtPP(ov.dup_at_5.delta_b_minus_a) + "），离线 p95 延迟由 " +
+                fmtNum(ov.latency_p95_ms.a_raw, 2) + " ms 降至 " + fmtNum(ov.latency_p95_ms.b_curated, 2) + " ms。";
         }
 
+        const idxDeltaMB = (SNAP.index.v2_curated.index_bytes - SNAP.index.v1_raw.index_bytes) / 1e6;
         verdictStrip.innerHTML = "";
         [
           ["Recall@5 (A → B)", fmtPct(ov.recall_at_5.a_raw) + " → " + fmtPct(ov.recall_at_5.b_curated)],
           ["Dup@5 (A → B)", fmtPct(ov.dup_at_5.a_raw) + " → " + fmtPct(ov.dup_at_5.b_curated)],
-          ["索引体积压缩", fmtPct(SNAP.index.index_volume_compression_ratio) + " (−259.78 MB)"],
+          ["索引体积压缩", fmtPct(SNAP.index.index_volume_compression_ratio) + " (" + (idxDeltaMB < 0 ? "−" : "+") + Math.abs(idxDeltaMB).toFixed(2) + " MB)"],
           ["离线 p95 延迟", fmtNum(ov.latency_p95_ms.a_raw, 2) + " → " + fmtNum(ov.latency_p95_ms.b_curated, 2) + " ms"],
           ["空结果率", fmtPct(ov.empty_result_rate.b_curated)]
         ].forEach(function (pair) {
@@ -2233,11 +2246,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const bench = SNAP.benchmark;
         const proto = bench.protocol;
 
-        document.getElementById("pg-adapter-chip").textContent = ad.adapter + " · PG " + ad.pg_version;
-        document.getElementById("pg-banner-body").textContent =
-          "当前快照连接的 PostgreSQL " + ad.pg_version + " 实例未安装 pgvector 扩展（has_vector=" + ad.has_vector +
-          "，已启用 pg_trgm=" + ad.has_pg_trgm + "），系统依据探测结果切换至标准 DOUBLE PRECISION[] 数组回退表并附带 128 维有限值 CHECK 约束（degraded_reason: " +
-          (ad.degraded_reason || "none") + "）。仓库内 compose.yaml 与 GitHub Actions CI 默认使用 pgvector/pgvector:pg18 镜像运行 HNSW 索引（m=16, ef_construction=64）。";
+        const pgBanner = document.getElementById("pg-banner");
+        const pgBannerTitle = document.getElementById("pg-banner-title");
+        const pgAdapterChip = document.getElementById("pg-adapter-chip");
+        const degradedDisplay = ad.degraded_reason === null || ad.degraded_reason === undefined ? "null" : ad.degraded_reason;
+        pgAdapterChip.textContent = ad.adapter + " · PG " + ad.pg_version;
+
+        if (ad.has_vector === true) {
+          pgBanner.className = "banner banner-teal";
+          pgBannerTitle.textContent = "PostgreSQL " + ad.pg_version + " 原生 pgvector HNSW 已启用";
+          pgAdapterChip.className = "chip chip-teal";
+          document.getElementById("pg-banner-body").textContent =
+            "当前连接 PostgreSQL " + ad.pg_version + " 并已原生启用 pgvector HNSW 向量索引（vector_cosine_ops, m=16, ef_construction=64, ef_search=100）与 pg_trgm 扩展，" +
+            "has_vector = " + ad.has_vector + "、has_pg_trgm = " + ad.has_pg_trgm + "、degraded_reason = " + degradedDisplay +
+            "。双视图向量查询均命中原生 HNSW Index Scan；若部署环境缺少 vector 扩展，系统仍自动兼容回退至标准数组表。";
+        } else {
+          pgBanner.className = "banner banner-amber";
+          pgBannerTitle.textContent = "PostgreSQL " + ad.pg_version + " 适配状态（数组回退模式）";
+          pgAdapterChip.className = "chip chip-amber";
+          document.getElementById("pg-banner-body").textContent =
+            "当前快照连接的 PostgreSQL " + ad.pg_version + " 实例未安装 pgvector 扩展（has_vector = " + ad.has_vector +
+            "，pg_trgm = " + ad.has_pg_trgm + "），系统依据探测结果切换至标准 DOUBLE PRECISION[] 数组回退表并附带 128 维有限值 CHECK 约束（degraded_reason = " +
+            degradedDisplay + "）。仓库内 compose.yaml 与 GitHub Actions CI 默认使用 pgvector/pgvector:pg18 镜像运行 HNSW 索引（m=16, ef_construction=64）。";
+        }
 
         const strip = document.getElementById("pg-banner-strip");
         strip.innerHTML = "";
@@ -2246,7 +2277,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           ["pg_version", ad.pg_version],
           ["has_vector", String(ad.has_vector)],
           ["has_pg_trgm", String(ad.has_pg_trgm)],
-          ["degraded_reason", ad.degraded_reason || "none"]
+          ["degraded_reason", degradedDisplay]
         ].forEach(function (pair) {
           const sp = document.createElement("span");
           sp.appendChild(document.createTextNode(pair[0] + " = "));
@@ -2289,6 +2320,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           return parts[0] + "\n" + parts[1];
         });
 
+        const maxLat = Math.max.apply(null, bench.results.map(function (r) { return r.p99_ms; }));
+        const latStep = maxLat > 400 ? 150 : 60;
+        const latMax = Math.ceil((maxLat * 1.04) / latStep) * latStep;
+
         // Chart 1: Latency p50 / p95 / p99
         const cLat = getChart("chart-bench-latency");
         if (cLat) {
@@ -2324,8 +2359,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               name: "延迟 (ms)",
               nameGap: 14,
               nameTextStyle: { color: PALETTE.muted, fontSize: 11.5, align: "left" },
-              max: 240,
-              interval: 60,
+              max: latMax,
+              interval: latStep,
               splitLine: { lineStyle: { color: PALETTE.grid, type: "dashed" } },
               axisLabel: { color: PALETTE.label, fontSize: 11 }
             },
@@ -2358,6 +2393,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             ]
           });
         }
+
+        const maxRps = Math.max.apply(null, bench.results.map(function (r) { return r.rps; }));
+        const rpsStep = maxRps > 200 ? 60 : 30;
+        const rpsMax = Math.ceil((maxRps * 1.1) / rpsStep) * rpsStep;
 
         // Chart 2: RPS comparison (raw vs curated by mode)
         const modeKeys = ["dense", "bm25", "hybrid"];
@@ -2397,8 +2436,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               name: "吞吐 (RPS)",
               nameGap: 14,
               nameTextStyle: { color: PALETTE.muted, fontSize: 11.5, align: "left" },
-              max: 360,
-              interval: 60,
+              max: rpsMax,
+              interval: rpsStep,
               splitLine: { lineStyle: { color: PALETTE.grid, type: "dashed" } },
               axisLabel: { color: PALETTE.label, fontSize: 11 }
             },
