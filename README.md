@@ -4,13 +4,15 @@
 
 `ai-rag-corpus-pipeline`
 
+[![Live Portal](https://img.shields.io/badge/Live%20Portal-GitHub%20Pages-222222?logo=githubpages&logoColor=white)](https://hajimider.github.io/ai-rag-corpus-pipeline/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-0F3D3E.svg)](pyproject.toml)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18%20%7C%20pgvector%20%2F%20Array-0D9488.svg)](sql/002_pgvector_hnsw.sql)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI%20%2B%20Pydantic%20v2-4F46E5.svg)](src/corpus/api/app.py)
-[![Charts](https://img.shields.io/badge/Portal-Apache%20ECharts%205.5.1-EA580C.svg)](scripts/build_portal.py)
+[![Charts](https://img.shields.io/badge/Portal-Apache%20ECharts%205.5.1-EA580C.svg)](https://hajimider.github.io/ai-rag-corpus-pipeline/)
 [![Lint](https://img.shields.io/badge/Lint-Ruff-0284C7.svg)](pyproject.toml)
 
 <p>
+  <a href="https://hajimider.github.io/ai-rag-corpus-pipeline/">在线静态门户</a> ·
   <a href="#数据背景与治理问题">数据背景</a> ·
   <a href="#实跑结果概览">实跑结果</a> ·
   <a href="#交互门户预览">门户预览</a> ·
@@ -63,7 +65,9 @@
 
 ## 交互门户预览
 
-`scripts/build_portal.py` 将脱敏后的 `artifacts/portal_snapshot.json` 编译为单文件 [`portal/index.html`](portal/index.html)（内联 JSON、清洗 `NaN`/`Infinity` 并转义特殊字符）。页面支持双模运行：直接以 `file://` 打开时走离线快照；经 FastAPI 同源托管时自动探测 `GET /healthz`（1,500 ms 超时）并开放实时左右分屏检索对照。
+在线演示直达：[**https://hajimider.github.io/ai-rag-corpus-pipeline/**](https://hajimider.github.io/ai-rag-corpus-pipeline/)
+
+`scripts/build_portal.py` 将脱敏后的 `artifacts/portal_snapshot.json` 编译为单文件 [`portal/index.html`](portal/index.html)（内联 JSON、清洗 `NaN`/`Infinity` 并转义特殊字符）。页面支持双模运行：直接通过 GitHub Pages 或 `file://` 打开时走离线快照；经 FastAPI 同源托管时自动探测 `GET /healthz`（1,500 ms 超时）并开放实时左右分屏检索对照。
 
 | 01 语料治理漏斗与四阶段审计 | 02 240 题配对统计检验 |
 | :---: | :---: |
@@ -74,6 +78,24 @@
 ---
 
 ## 流程与统计口径
+
+```mermaid
+flowchart LR
+    RAW["双版本 ArXiv CSV<br/>107,955 行 · 140.44 MB"] --> S1["阶段 1：规范化与脱敏<br/>对齐 summaries/abstracts · PII 替换"]
+    S1 --> S2["阶段 2：双层去重<br/>精确哈希 + MinHash LSH · 41,209 簇"]
+    S2 --> S3["阶段 3：Q1–Q6 质量过滤<br/>留存 41,174 篇"]
+    S1 --> CRAW["v1_raw 切片<br/>213,212 chunks"]
+    S3 --> CCUR["v2_curated 切片<br/>80,478 chunks"]
+    CRAW --> EMB["冻结 TF-IDF + SVD<br/>128 维 · 增量去重编码"]
+    CCUR --> EMB
+    EMB --> PG["PostgreSQL 18.7<br/>pgvector 1.0.0 HNSW + pg_trgm"]
+    PG --> EVAL["240 题冻结配对评测<br/>McNemar · Wilcoxon · Holm · Bootstrap"]
+    PG --> BENCH["6 组合 10 并发压测<br/>raw vs curated"]
+    PG --> API["FastAPI 检索 API<br/>/v1/retrieval/search"]
+    EVAL --> PORTAL["Apache ECharts 双模门户<br/>portal/index.html"]
+    BENCH --> PORTAL
+    API -. "在线双版对照" .-> PORTAL
+```
 
 ### 四阶段语料治理流水线
 
