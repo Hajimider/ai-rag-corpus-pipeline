@@ -18,6 +18,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --shm-size=2g
           --health-cmd="pg_isready -U rag_ci -d rag_corpus_ci"
           --health-interval=5s
           --health-timeout=5s

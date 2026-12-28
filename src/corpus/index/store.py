@@ -19,6 +19,7 @@ from corpus.config import EMBED_DIM
 from corpus.governance.chunking import ChunkRecord
 
 HNSW_BULK_REBUILD_THRESHOLD = 5000
+HNSW_PARALLEL_BUILD_THRESHOLD = 50000
 COPY_BATCH_SIZE = 10000
 
 
@@ -632,7 +633,8 @@ class PostgresCorpusStore(LocalWarehouseStore):
                         """
                     )
                     if deferred_trgm_build:
-                        cur.execute("SET LOCAL maintenance_work_mem = '1GB'")
+                        trgm_mem = "1GB" if len(chunk_rows) >= HNSW_PARALLEL_BUILD_THRESHOLD else "64MB"
+                        cur.execute(f"SET LOCAL maintenance_work_mem = '{trgm_mem}'")
                         cur.execute(
                             """
                             CREATE INDEX IF NOT EXISTS idx_rag_chunks_title_trgm
@@ -744,8 +746,12 @@ class PostgresCorpusStore(LocalWarehouseStore):
 
                         if deferred_hnsw_build:
                             t_hnsw = time.perf_counter()
-                            cur.execute("SET LOCAL maintenance_work_mem = '1GB'")
-                            cur.execute("SET LOCAL max_parallel_maintenance_workers = 4")
+                            if pending_vec_rows >= HNSW_PARALLEL_BUILD_THRESHOLD:
+                                cur.execute("SET LOCAL maintenance_work_mem = '1GB'")
+                                cur.execute("SET LOCAL max_parallel_maintenance_workers = 4")
+                            else:
+                                cur.execute("SET LOCAL maintenance_work_mem = '64MB'")
+                                cur.execute("SET LOCAL max_parallel_maintenance_workers = 0")
                             t_raw = time.perf_counter()
                             cur.execute(
                                 """
