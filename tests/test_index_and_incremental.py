@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from collections import Counter
 from pathlib import Path
 
@@ -211,3 +213,70 @@ def test_postgres_dual_adapter_probe_fallback_and_native(tmp_path: Path, monkeyp
             assert "vector(128)" not in joined
             assert "DOUBLE PRECISION[]" in joined
             assert caps.degraded_reason is not None
+
+
+def test_postgres_copy_rows_strips_nul_and_preserves_utf8_csv_escaping():
+    """Verify _copy_rows strips NUL (0x00) bytes while preserving UTF-8, quotes, tabs, and newlines."""
+    captured: list[tuple[str, str]] = []
+
+    class FakeCopyCursor:
+        def copy_expert(self, sql: str, file_obj: io.StringIO) -> None:
+            captured.append((sql, file_obj.read()))
+
+    cur = FakeCopyCursor()
+
+    # Empty rows -> no-op
+    PostgresCorpusStore._copy_rows(cur, "_tmp_chunks", ("id", "body"), [])
+    assert captured == []
+
+    rows = [
+        (
+            "chk:1",
+            0,
+            False,
+            "Corrupted\x00 Title",
+            "corrupted\x00\x01\x02\x07\x0b\x0cstream \x00end",
+        ),
+        (
+            "chk:2",
+            1,
+            True,
+            'UTF-8 中文 × ± éñ "quoted"',
+            "line1\twith\ttabs, commas, and \"quotes\"\nline2\\emph{latex}\r\nline3",
+        ),
+        (
+            "chk:3",
+            2,
+            False,
+            "\x00only\x00nuls\x00",
+            "plain text",
+        ),
+    ]
+
+    PostgresCorpusStore._copy_rows(
+        cur,
+        "_tmp_chunks",
+        ("chunk_id", "ordinal", "hard_cut", "redacted_title", "redacted_text"),
+        rows,
+        batch_size=2,
+    )
+
+    assert len(captured) == 2
+    parsed_rows: list[list[str]] = []
+    for sql, payload in captured:
+        assert sql == "COPY _tmp_chunks (chunk_id, ordinal, hard_cut, redacted_title, redacted_text) FROM STDIN WITH (FORMAT csv)"
+        assert "\x00" not in payload
+        assert b"\x00" not in payload.encode("utf-8")
+        parsed_rows.extend(csv.reader(io.StringIO(payload)))
+
+    assert parsed_rows == [
+        ["chk:1", "0", "False", "Corrupted Title", "corrupted\x01\x02\x07\x0b\x0cstream end"],
+        [
+            "chk:2",
+            "1",
+            "True",
+            'UTF-8 中文 × ± éñ "quoted"',
+            'line1\twith\ttabs, commas, and "quotes"\nline2\\emph{latex}\r\nline3',
+        ],
+        ["chk:3", "2", "False", "onlynuls", "plain text"],
+    ]

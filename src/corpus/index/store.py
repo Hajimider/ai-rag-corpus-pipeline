@@ -304,7 +304,11 @@ class PostgresCorpusStore(LocalWarehouseStore):
         rows: list[tuple[Any, ...]],
         batch_size: int = COPY_BATCH_SIZE,
     ) -> None:
-        """Bulk-load non-null rows into a table/TEMP TABLE via PostgreSQL COPY FROM STDIN (CSV)."""
+        """Bulk-load non-null rows into a table/TEMP TABLE via PostgreSQL COPY FROM STDIN (CSV).
+
+        Strips embedded NUL bytes (``\\x00``) from string values because PostgreSQL UTF-8
+        ``TEXT`` columns reject ``0x00`` (e.g. intentionally corrupted raw records in ``v1_raw``).
+        """
         if not rows:
             return
         cols_sql = ", ".join(columns)
@@ -312,7 +316,10 @@ class PostgresCorpusStore(LocalWarehouseStore):
         for start in range(0, len(rows), batch_size):
             buf = io.StringIO()
             writer = csv.writer(buf, quoting=csv.QUOTE_ALL, lineterminator="\n")
-            writer.writerows(rows[start : start + batch_size])
+            writer.writerows(
+                [v.replace("\x00", "") if isinstance(v, str) and "\x00" in v else v for v in row]
+                for row in rows[start : start + batch_size]
+            )
             buf.seek(0)
             cur.copy_expert(copy_sql, buf)
 
