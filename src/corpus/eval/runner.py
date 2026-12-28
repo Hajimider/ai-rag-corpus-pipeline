@@ -167,7 +167,7 @@ def run_paired_evaluation(
     idx_comp = round(1.0 - (bytes_b / bytes_a), 6) if bytes_a > 0 else None
 
     limitations = [
-        "Offline paired evaluation uses exact chunked cosine dot-product matrices for reproducibility; online HNSW approximate latency/recall is tracked separately.",
+        "Offline paired evaluation uses exact chunked cosine dot-product matrices for reproducibility; HNSW approximate query latency and recall are not evaluated in this benchmark (API dense search uses exact dot-product on the local index).",
         "Category breakdowns and single-channel dense/bm25 modes are diagnostic/exploratory; formal hypothesis confirmation applies strictly to primary hybrid Recall@5.",
     ]
     if query_set.mode == "demo":

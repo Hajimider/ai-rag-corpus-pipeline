@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img" aria-labelledby="title desc">
-<title id="title">ArXiv 多源语料治理与配对检索评测架构</title>
-<desc id="desc">双版本 ArXiv 原始快照经 Schema 对齐与 PII 脱敏后分为未治理基线 v1_raw 与双层去重、质量过滤后的治理分支 v2_curated；统一经冻结 TF-IDF+SVD 128 维向量化与 PostgreSQL 18.7 pgvector 1.0.0 HNSW 存储，并行完成 240 题冻结配对统计检验与 6 组合 10 并发压测，最终接入 FastAPI 检索服务与双模 ECharts 门户。</desc>
+<title id="title">ArXiv 多源语料治理与双模式检索评测原型架构</title>
+<desc id="desc">本地语料治理与检索评测原型（无生成式 LLM、非预训练神经 Embedding）：双版本 ArXiv 原始快照经 Schema 对齐与 PII 脱敏后分为未治理基线 v1_raw 与双层去重、质量过滤后的治理分支 v2_curated；统一经冻结本地 TF-IDF+TruncatedSVD 128 维稠密表示，执行离线 240 题冻结派生查询精确余弦点积评测与本地 FastAPI 6 组合 10 并发压测（稠密通道精确点积，Hybrid 融合 BM25）；PostgreSQL 18 pgvector HNSW 单列用于向量存储与建索引，未评估在线 HNSW 查询延迟或召回。</desc>
 <defs>
 <style>
   text { font-family: 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif; fill: #1e293b; }
@@ -45,10 +45,10 @@
 
 <!-- Header -->
 <rect x="52" y="42" width="5" height="56" rx="2.5" fill="#0f5c54"/>
-<text x="74" y="70" class="title">ArXiv 多源语料治理与配对检索评测架构</text>
-<text x="74" y="98" class="subtitle">Schema 对齐与脱敏 → 双层去重与质量过滤 → 冻结嵌入与 PG 18 HNSW → 统计检验与双模门户</text>
+<text x="74" y="70" class="title">ArXiv 语料治理与双模式检索评测原型架构</text>
+<text x="74" y="98" class="subtitle">无生成式 LLM · 本地 TF-IDF+SVD 128 维 → 离线评测与 FastAPI 精确点积压测（PG 18 HNSW 用于存储）</text>
 <rect x="1152" y="48" width="236" height="32" rx="16" fill="#e4f1ef" stroke="#0f5c54" stroke-width="1"/>
-<text x="1270" y="69" text-anchor="middle" class="tag-pill">full 快照 · seed=2026</text>
+<text x="1270" y="69" text-anchor="middle" class="tag-pill">检索评测原型 · seed=2026</text>
 
 <!-- Row 1: 01 Dual ArXiv CSV -->
 <rect x="420" y="124" width="600" height="80" rx="14" class="card"/>
@@ -105,10 +105,10 @@
 <path d="M219 506 V592 H416" class="arrow"/>
 <text x="318" y="582" text-anchor="middle" class="arrow-label">v1_raw · 213,212 chunks</text>
 
-<!-- Row 4 Center: 04 Frozen TF-IDF + SVD -->
+<!-- Row 4 Center: 04 Local TF-IDF + SVD -->
 <rect x="420" y="536" width="600" height="112" rx="14" class="card"/>
-<text x="448" y="569" class="heading">04  冻结嵌入 · TF-IDF + TruncatedSVD（128d）</text>
-<text x="448" y="598" class="body">L2 归一化 · 词表 24,617 / 30,000 · 训练 30,000 篇并排除全部 240 评测实体</text>
+<text x="448" y="569" class="heading">04  本地 TF-IDF + TruncatedSVD（128 维）</text>
+<text x="448" y="598" class="body">非神经预训练 Embedding · 无生成式 LLM · 词表 24,617 / 30,000（排除 240 评测实体）</text>
 <text x="448" y="625" class="body-sm">content_sha256 去重编码：293,690 条切片 → <tspan class="metric-accent">161,152</tspan> 次计算（省 132,538 次 · 零向量 0 / 0）</text>
 
 <!-- Arrow 04 -> 05 -->
@@ -119,9 +119,9 @@
 
 <!-- Right Card 1: 240 Frozen Queries Paired Eval -->
 <rect x="1054" y="446" width="334" height="202" rx="14" class="card"/>
-<text x="1076" y="477" class="section-tag">离线配对统计检验 · exact cosine</text>
-<text x="1076" y="506" class="heading-sm">240 题冻结配对评测</text>
-<text x="1076" y="533" class="body-sm">4 类 × 60 题 · 零 8-gram 重叠防泄漏</text>
+<text x="1076" y="477" class="section-tag">离线精确余弦点积 · 非 HNSW</text>
+<text x="1076" y="506" class="heading-sm">240 题冻结派生查询评测</text>
+<text x="1076" y="533" class="body-sm">4 类 × 60 题 · 零 8-gram 重叠（不可泛化开放域）</text>
 <text x="1076" y="556" class="body-sm">McNemar / Wilcoxon / Holm / 10k Bootstrap</text>
 <rect x="1076" y="570" width="290" height="26" rx="6" class="pill-soft"/>
 <text x="1221" y="587" text-anchor="middle" class="metric-accent">Recall@5：insufficient_evidence (p=1.0)</text>
@@ -135,19 +135,19 @@
 <text x="76" y="751" class="body-sm">索引体积：<tspan class="metric-dark">418.97 → 159.19 MB (−62.00%)</tspan></text>
 <text x="76" y="774" class="body-sm">Dup@5：<tspan class="metric-accent">49.25% → 12.75%（−36.50 pp）</tspan></text>
 
-<!-- Row 5 Center: 05 PostgreSQL 18.7 + pgvector HNSW -->
+<!-- Row 5 Center: 05 PostgreSQL 18.7 + pgvector HNSW (storage & indexing) -->
 <rect x="420" y="676" width="600" height="114" rx="14" class="card"/>
-<text x="448" y="709" class="heading">05  PostgreSQL 18.7 · pgvector 1.0.0 HNSW</text>
-<text x="448" y="738" class="body-sm">COPY 批量暂存 + 并行建索引（m=16, ef_c=64, ef_s=100）+ pg_trgm 1.6 混合检索</text>
-<text x="448" y="764" class="body-sm">raw 构建 47.21 s · curated 24.12 s · 双视图命中 Index Scan · 无扩展回退数组表</text>
+<text x="448" y="709" class="heading">05  PG 18.7 · pgvector HNSW（存储与建索引）</text>
+<text x="448" y="738" class="body-sm">COPY 暂存 + 延迟并行建索引（m=16, ef_c=64, ef_s=100）· pg_trgm 探测已启用</text>
+<text x="448" y="764" class="body-sm">store_publish 总耗时 297.55 s · 集成测试验 search_hnsw · 无扩展回退数组表</text>
 
 <!-- Arrow 05 -> Right Benchmark Card -->
 <path d="M1020 733 H1050" class="arrow"/>
 
 <!-- Right Card 2: 6-Way 10-Concurrency Benchmark -->
 <rect x="1054" y="676" width="334" height="114" rx="14" class="card"/>
-<text x="1076" y="706" class="heading-sm">6 组合 10 并发压测</text>
-<text x="1076" y="731" class="body-sm">100 预热 + 100 实测 · top_k=10 · 0 错误/串读</text>
+<text x="1076" y="706" class="heading-sm">本地 FastAPI 10 并发压测</text>
+<text x="1076" y="731" class="body-sm">6 组合 · 稠密精确点积 + Hybrid BM25 · 0 错</text>
 <text x="1076" y="754" class="metric-accent">dense p95 −69.8% · hybrid p95 −29.2%</text>
 <text x="1076" y="774" class="body-sm">hybrid 吞吐 35.11 → 52.60 RPS（+49.8%）</text>
 
@@ -158,9 +158,9 @@
 
 <!-- Row 6 Center: 06 Dark Terminal Card -->
 <rect x="420" y="818" width="600" height="86" rx="14" class="card-terminal"/>
-<text x="448" y="853" style="fill:#ffffff;font-size:19px;font-weight:700">06  FastAPI 检索 API 与双模 ECharts 门户</text>
+<text x="448" y="853" style="fill:#ffffff;font-size:19px;font-weight:700">06  FastAPI 检索演示 API 与双模 ECharts 门户</text>
 <text x="448" y="882" style="fill:#cde3df;font-size:13.5px">POST /v1/retrieval/search · /healthz 自动探测 · GitHub Pages 离线快照</text>
 
 <!-- Footer Honest Boundary -->
-<text x="52" y="936" class="footnote">边界：离线 240 题评测采用精确余弦点积以确保复现；在线 HNSW 近似误差与延迟独立压测。正式假设检验严格限定于主指标 hybrid Recall@5，未事后更换。</text>
+<text x="52" y="936" class="footnote">边界：非生成式 RAG / 非语义 LLM；评测与压测均走本地精确点积 + BM25，PG 18 HNSW 单列用于存储与建索引，未评估在线 HNSW 延迟与召回。</text>
 </svg>

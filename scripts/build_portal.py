@@ -878,7 +878,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           </svg>
         </div>
         <div>
-          <div class="brand-title">ArXiv RAG 语料治理</div>
+          <div class="brand-title">ArXiv 语料治理评测</div>
           <div class="brand-sub" id="sidebar-version">v1.0.0 · full</div>
         </div>
       </div>
@@ -895,7 +895,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </button>
         <button class="nav-btn" type="button" data-tab="benchmark" role="tab" aria-selected="false">
           <span class="nav-index">03</span>
-          <span>PG 18 适配与并发压测</span>
+          <span>PG 18 存储与并发压测</span>
         </button>
         <button class="nav-btn" type="button" data-tab="workbench" role="tab" aria-selected="false">
           <span class="nav-index">04</span>
@@ -909,7 +909,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <strong id="sidebar-adapter">-</strong>
         </div>
         <div class="meta-badge">
-          嵌入模型指纹
+          本地表示模型
           <strong id="sidebar-model">-</strong>
         </div>
         <div class="meta-badge">
@@ -1174,7 +1174,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         <section class="view-panel" id="panel-benchmark" role="tabpanel">
           <div class="banner banner-teal" id="pg-banner">
             <div class="banner-top">
-              <div class="banner-title" id="pg-banner-title">PostgreSQL 18 原生 pgvector HNSW 已启用</div>
+              <div class="banner-title" id="pg-banner-title">PostgreSQL 18 存储适配：pgvector HNSW 已启用</div>
               <span class="chip chip-teal" id="pg-adapter-chip">-</span>
             </div>
             <p class="banner-body" id="pg-banner-body"></p>
@@ -1186,7 +1186,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div class="card-header">
                 <div>
                   <h2 class="card-title">6 组合并发延迟分布（p50 / p95 / p99）</h2>
-                  <p class="card-sub">10 并发 × 100 预热 + 100 实测请求，单位：ms</p>
+                  <p class="card-sub">本地 FastAPI · 精确点积 / BM25，单位：ms</p>
                 </div>
                 <span class="chip chip-sky" id="bench-proto-chip">-</span>
               </div>
@@ -1248,8 +1248,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <div class="card">
               <div class="card-header">
                 <div>
-                  <h2 class="card-title">嵌入模型指纹</h2>
-                  <p class="card-sub">冻结本地向量模型（排除全部 240 个评测实体）</p>
+                  <h2 class="card-title">本地降维模型指纹</h2>
+                  <p class="card-sub">TF-IDF + TruncatedSVD 128 维（非神经 Embedding，排除 240 评测实体）</p>
                 </div>
               </div>
               <dl class="kv-list" id="model-kv"></dl>
@@ -1447,12 +1447,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           desc: "两份真实 ArXiv CSV 的 Schema 统一、PII 脱敏、MinHash LSH 近似去重与 Q1–Q6 质量分布核验"
         },
         eval: {
-          title: "240 题配对检索增益与统计显著性",
-          desc: "预设主指标 hybrid Recall@5 配对判定、分层 Bootstrap 95% 置信区间与 Holm-Bonferroni 校正"
+          title: "240 题冻结派生查询配对评测（离线精确余弦）",
+          desc: "预设主指标 hybrid Recall@5 配对判定、分层 Bootstrap 95% 置信区间与 Holm-Bonferroni 校正（不可外推至开放域流量）"
         },
         benchmark: {
-          title: "索引结构、PG 18 适配与 6 组合并发压测",
-          desc: "PostgreSQL 18 扩展探测状态、TF-IDF+SVD-128 模型指纹及 10 并发延迟与吞吐对比"
+          title: "本地索引结构、PG 18 存储适配与 6 组合 10 并发压测",
+          desc: "PostgreSQL 18 扩展探测状态（HNSW 用于存储与建索引）、TF-IDF+SVD-128 本地模型及本地 FastAPI 6 组合 10 并发压测（稠密精确点积，Hybrid 融合 BM25）"
         },
         workbench: {
           title: "双版本检索对比工作台",
@@ -1624,7 +1624,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           {
             label: "Hybrid p95 并发延迟",
             value: fmtNum(hRaw.p95_ms, 1) + " → " + fmtNum(hCur.p95_ms, 1) + " ms",
-            sub: "相对变化 " + latDropPct.toFixed(1) + "% (10 并发)",
+            sub: "本地精确点积/BM25 · " + latDropPct.toFixed(1) + "% (10 并发)",
             subClass: "delta-good",
             accent: PALETTE.amber
           }
@@ -2254,12 +2254,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
         if (ad.has_vector === true) {
           pgBanner.className = "banner banner-teal";
-          pgBannerTitle.textContent = "PostgreSQL " + ad.pg_version + " 原生 pgvector HNSW 已启用";
+          pgBannerTitle.textContent = "PostgreSQL " + ad.pg_version + " 适配状态：pgvector HNSW 存储已启用";
           pgAdapterChip.className = "chip chip-teal";
           document.getElementById("pg-banner-body").textContent =
-            "当前连接 PostgreSQL " + ad.pg_version + " 并已原生启用 pgvector HNSW 向量索引（vector_cosine_ops, m=16, ef_construction=64, ef_search=100）与 pg_trgm 扩展，" +
+            "当前快照探测到 PostgreSQL " + ad.pg_version + " + pgvector HNSW / pg_trgm 扩展探测已启用（vector_cosine_ops, m=16, ef_construction=64, ef_search=100），" +
             "has_vector = " + ad.has_vector + "、has_pg_trgm = " + ad.has_pg_trgm + "、degraded_reason = " + degradedDisplay +
-            "。双视图向量查询均命中原生 HNSW Index Scan；若部署环境缺少 vector 扩展，系统仍自动兼容回退至标准数组表。";
+            "。PostgreSQL HNSW 单列用于向量存储与建索引（HNSW 查询路径由 tests/test_postgres_integration.py 验证）；下方 6 组合 10 并发压测运行于本地 FastAPI 服务（稠密通道精确点积，Hybrid 融合 BM25/RRF），未评估在线 HNSW 近似查询延迟或召回。若部署环境缺少 vector 扩展，系统仍自动兼容回退至标准数组表。";
         } else {
           pgBanner.className = "banner banner-amber";
           pgBannerTitle.textContent = "PostgreSQL " + ad.pg_version + " 适配状态（数组回退模式）";

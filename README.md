@@ -1,8 +1,10 @@
 <div align="center">
 
-# ArXiv 多源语料治理与配对检索评测平台
+# ArXiv 多源语料治理与双模式检索评测原型
 
 `ai-rag-corpus-pipeline`
+
+<sub>多源语料治理 · 本地 TF-IDF + TruncatedSVD 128 维稠密表示 · 双模式检索评测原型（无生成式回答 LLM、非神经语义 Embedding）</sub>
 
 [![Live Portal](https://img.shields.io/badge/Live%20Portal-GitHub%20Pages-222222?logo=githubpages&logoColor=white)](https://hajimider.github.io/ai-rag-corpus-pipeline/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-0F3D3E.svg)](pyproject.toml)
@@ -27,12 +29,12 @@
 
 ## 数据背景与治理问题
 
-本项目直接接入两份公开 ArXiv 计算机科学论文快照 CSV（合计 **140.44 MB**、**107,955** 行），建库前即存在两类结构性问题：
+本项目是一个**多源语料治理与双模式检索评测原型**（**并非生成式 RAG 应用或企业级语义大模型检索系统**）：项目不接入生成式回答 LLM，稠密向量采用**本地 TF-IDF + TruncatedSVD 128 维降维表示**（非预训练神经语义 Embedding）。项目直接接入两份公开 ArXiv 计算机科学论文快照 CSV（合计 **140.44 MB**、**107,955** 行），建库前即存在两类结构性问题：
 
 1. **跨版本 Schema 漂移**：`arxiv_data.csv`（51,774 行，67.41 MB）使用 `summaries` 列存放摘要，而 `arxiv_data_210930-054931.csv`（56,181 行，73.03 MB）将该字段重命名为 `abstracts`。若直接按列名拼接，会导致超过半数样本的正文缺失。
 2. **高比例重复与隐私残留**：两份快照按规范化正文哈希合并后，有 **66,713** 行属于完全重复（精确重复率 **61.80%**）；另有部分摘要内嵌外部 URL、电子邮箱或电话号码，未经脱敏与去重直接切分入库，会造成检索 Top-K 被同一论文的多个副本占据。
 
-针对上述问题，仓库实现了一条可复现的四阶段语料治理流水线、冻结本地向量模型（TF-IDF + TruncatedSVD 128 维）、PostgreSQL 18 双模式向量存储、增量缓存与版本回滚机制，并在 **240 道冻结配对查询**上对未治理索引（`v1_raw`）和治理后索引（`v2_curated`）进行统计检验。
+针对上述问题，仓库实现了一条可复现的四阶段语料治理流水线、冻结本地降维表示模型（**TF-IDF + TruncatedSVD 128 维**，非神经预训练 Embedding）、PostgreSQL 18 双模式向量存储（`pgvector` HNSW 与数组回退）、增量缓存与版本回滚机制。评测严格区分两条链路：一是在 **240 道冻结派生/合成配对查询**上基于**离线精确余弦点积**对比 `v1_raw` 与 `v2_curated`（**不可外推至开放域真实用户流量**）；二是在**本地 FastAPI 6 组合 10 并发**服务上执行压测（稠密通道采用本地索引精确点积，Hybrid 融合 BM25/RRF；PostgreSQL 18 `pgvector` HNSW 单列用于向量存储与建索引，查询路径由 `tests/test_postgres_integration.py` 验证）。
 
 <p align="center">
   <a href="https://hajimider.github.io/ai-rag-corpus-pipeline/">
@@ -49,18 +51,18 @@
 
 以下数字均取自全量快照 `snap_full_f3039dc2f0e61916`（导出文件 [`artifacts/portal_snapshot.json`](artifacts/portal_snapshot.json)，随机种子 `2026`）：
 
-| 维度 | `v1_raw`（未治理） | `v2_curated`（治理后） | 变化 |
-| --- | ---: | ---: | ---: |
-| 论文记录数 | 107,955 | 41,174 | −66,781（压缩 **61.86%**） |
-| 切片数（`900` 字符 / `150` 重叠） | 213,212 | 80,478 | −132,734（压缩 **62.25%**） |
-| 索引总体积（向量 + BM25 + 元数据） | 418.97 MB | 159.19 MB | −259.78 MB（压缩 **62.00%**） |
-| BM25 倒排体积 / 非零项 | 130.96 MB / 16,121,118 | 50.59 MB / 6,075,305 | −61.37% |
-| Top-5 重复污染 `Dup@5`（Hybrid） | 49.25% | 12.75% | **−36.50 pp** |
-| 预设主指标 `Recall@5`（Hybrid） | 84.17% | 83.75% | −0.42 pp（Holm *p* = 1.000） |
-| `MRR@10` / `NDCG@10`（Hybrid） | 62.21% / 69.70% | 53.99% / 63.53% | −8.22 pp / −6.17 pp（显著下降） |
-| 并发压测 Hybrid p95 延迟（10 并发） | 324.82 ms | 229.89 ms | **−29.2%** |
-| 并发压测 Hybrid 吞吐量（10 并发） | 35.11 RPS | 52.60 RPS | **+49.8%** |
-| 并发压测 Dense p95 延迟（10 并发） | 525.72 ms | 158.90 ms | **−69.8%** |
+| 维度 | `v1_raw`（未治理） | `v2_curated`（治理后） | 变化 | 评测口径 |
+| --- | ---: | ---: | ---: | --- |
+| 论文记录数 | 107,955 | 41,174 | −66,781（压缩 **61.86%**） | 全量治理统计 |
+| 切片数（`900` 字符 / `150` 重叠） | 213,212 | 80,478 | −132,734（压缩 **62.25%**） | 全量治理统计 |
+| 索引总体积（向量 + BM25 + 元数据） | 418.97 MB | 159.19 MB | −259.78 MB（压缩 **62.00%**） | 本地索引产物 |
+| BM25 倒排体积 / 非零项 | 130.96 MB / 16,121,118 | 50.59 MB / 6,075,305 | −61.37% | 本地索引产物 |
+| Top-5 重复污染 `Dup@5`（Hybrid） | 49.25% | 12.75% | **−36.50 pp** | 离线 240 题精确余弦 |
+| 预设主指标 `Recall@5`（Hybrid） | 84.17% | 83.75% | −0.42 pp（Holm *p* = 1.000） | 离线 240 题精确余弦 |
+| `MRR@10` / `NDCG@10`（Hybrid） | 62.21% / 69.70% | 53.99% / 63.53% | −8.22 pp / −6.17 pp（显著下降） | 离线 240 题精确余弦 |
+| 并发压测 Hybrid p95 延迟（10 并发） | 324.82 ms | 229.89 ms | **−29.2%** | 本地 FastAPI 精确点积 + BM25/RRF |
+| 并发压测 Hybrid 吞吐量（10 并发） | 35.11 RPS | 52.60 RPS | **+49.8%** | 本地 FastAPI 精确点积 + BM25/RRF |
+| 并发压测 Dense p95 延迟（10 并发） | 525.72 ms | 158.90 ms | **−69.8%** | 本地 FastAPI 精确点积 |
 
 ### 对预设主指标与副作用的如实报告
 
@@ -69,6 +71,7 @@
 - **主假设结论**：`Recall@5` 从 `84.17%` 变为 `83.75%`（Δ = `−0.42 pp`，分层配对 Bootstrap 95% CI `[−4.58, +3.75] pp`，McNemar 精确双侧检验 *p* = `1.000`，Holm 校正 *p* = `1.000`），判定为 **`insufficient_evidence`**，即现有样本不支持“去重后召回率提升”的结论。本文不事后更换主指标。
 - **工程与去冗余收益**：治理后 `Dup@5` 下降 **36.50 pp**（95% CI `[−38.25, −34.75] pp`），索引体积下降 **62.00%**，离线评测 Hybrid p95 延迟由 `66.48 ms` 降至 `33.68 ms`（−`32.80 ms`），10 并发压测三路检索延迟均明显缩短、错误率与跨版本串读数均为 `0`。
 - **排名指标回落解释**：去重后 `MRR@10`（−`8.22 pp`，Holm *p* = `0.00066`）与 `NDCG@10`（−`6.17 pp`，Holm *p* = `0.00081`）出现统计学显著下降。一个可能的解释是：在未去重索引中，同一目标论文的多个重复切片以更高概率同时挤入 RRF 前列候选池，抬高了首位命中排名，但代价是近半数 Top-5 槽位被重复内容占据（`Dup@5 = 49.25%`）。实际选型需在首位排名密度、上下文去冗余和存储成本之间权衡。
+- **样本外推限制**：上述 `240` 道冻结查询为派生/合成评测集，且基于离线精确余弦点积计算，**不能外推代表开放域真实用户查询效果，且本评测与压测均未评估在线 PostgreSQL HNSW 近似查询的延迟或召回率**。
 
 ---
 
@@ -88,9 +91,9 @@
   </tr>
   <tr>
     <td>
-      <p><strong>03 · PostgreSQL 18.7 原生 pgvector HNSW 适配与 6 组合并发压测</strong></p>
-      <img src="docs/portal_benchmark.png" alt="03 · PostgreSQL 18.7 原生 pgvector HNSW 适配与 6 组合并发压测" width="100%" style="height: auto;" />
-      <p><sub>顶部适配器横幅确认本地连接 <strong>PostgreSQL 18.7 + <code>pgvector 1.0.0</code> + <code>pg_trgm 1.6</code></strong> 并原生启用 <code>pgvector_hnsw</code>（<code>m=16, ef_construction=64, ef_search=100</code>，<code>has_vector=true</code>，<code>degraded_reason=null</code>），双视图查询均命中原生 HNSW <code>Index Scan</code>，缺失扩展环境自动回退标准数组表。10 并发压测图表与明细表（100 预热 + 100 实测，错误率 <code>0.0%</code>、串读 <code>0</code>）清晰量化工程收益：<code>dense p95</code> 从 <code>525.72</code> 降至 <code>158.90 ms</code>（<strong>−69.8%</strong>），<code>hybrid p95</code> 从 <code>324.82</code> 降至 <code>229.89 ms</code>（<strong>−29.2%</strong>），吞吐由 <code>35.11</code> 升至 <code>52.60 RPS</code>（<strong>+49.8%</strong>）；底部三张审计卡完整列出模型指纹、索引/BM25 体积与 <code>content_sha256</code> 增量去重编码（<code>161,152</code> 次计算，墓碑 <code>0 / 0</code>）。</sub></p>
+      <p><strong>03 · PostgreSQL 18 存储适配与本地 FastAPI 6 组合 10 并发压测</strong></p>
+      <img src="docs/portal_benchmark.png" alt="03 · PostgreSQL 18 存储适配与本地 FastAPI 6 组合 10 并发压测" width="100%" style="height: auto;" />
+      <p><sub>顶部适配器横幅确认本地快照探测到 <strong>PostgreSQL 18.7</strong> 且已启用 <code>pgvector</code> HNSW 与 <code>pg_trgm</code> 扩展（<code>adapter=pgvector_hnsw</code>、<code>has_vector=true</code>、<code>has_pg_trgm=true</code>、<code>degraded_reason=null</code>，单列用于向量存储与建索引；HNSW 索引查询路径由 <code>tests/test_postgres_integration.py</code> 验证，缺失扩展环境自动回退标准数组表）。10 并发压测图表与明细表运行于本地 FastAPI 服务（稠密通道精确点积，Hybrid 融合 BM25/RRF；100 预热 + 100 实测，错误率 <code>0.0%</code>、串读 <code>0</code>）清晰量化工程收益：<code>dense p95</code> 从 <code>525.72</code> 降至 <code>158.90 ms</code>（<strong>−69.8%</strong>），<code>hybrid p95</code> 从 <code>324.82</code> 降至 <code>229.89 ms</code>（<strong>−29.2%</strong>），吞吐由 <code>35.11</code> 升至 <code>52.60 RPS</code>（<strong>+49.8%</strong>）；底部三张审计卡完整列出模型指纹、索引/BM25 体积与 <code>content_sha256</code> 增量去重编码（<code>161,152</code> 次计算，墓碑 <code>0 / 0</code>）。</sub></p>
     </td>
   </tr>
   <tr>
@@ -107,7 +110,7 @@
 ## 流程与统计口径
 
 <p align="center">
-  <img src="docs/architecture_flow.png" alt="ArXiv 多源语料治理与配对检索评测架构" width="100%" style="height: auto;" />
+  <img src="docs/architecture_flow.png" alt="ArXiv 多源语料治理与双模式检索评测原型架构" width="100%" style="height: auto;" />
 </p>
 
 ### 四阶段语料治理流水线
@@ -128,7 +131,7 @@
 
 ### 240 题冻结评测集与统计检验
 
-- **评测集防泄漏**：在模型训练和治理规则统计之前冻结 `240` 道查询（`query_set_hash = ff5e3c700d200edf`），覆盖 `technical_concept`、`cross_version_near_dup`、`noise_template_robustness`、`fine_grained_comparison` 四类各 `60` 题，对应 `240` 个独立实体。三项自动校验均通过：`zero_8gram_overlap = true`、`no_full_title_leak = true`、`no_arxiv_id_leak = true`。
+- **评测集防泄漏与来源说明**：在模型训练和治理规则统计之前冻结 `240` 道派生/合成查询（`query_set_hash = ff5e3c700d200edf`），覆盖 `technical_concept`、`cross_version_near_dup`、`noise_template_robustness`、`fine_grained_comparison` 四类各 `60` 题，对应 `240` 个独立实体。三项自动校验均通过：`zero_8gram_overlap = true`、`no_full_title_leak = true`、`no_arxiv_id_leak = true`。该冻结小样本仅用于受控配对比较，不代表开放域真实用户问题分布。
 - **指标定义**：单题命中以首次出现的目标实体排名 `r` 计算，重复命中不重复计分；`Dup@5 = (m - unique_entities_in_top_m) / m`，其中 `m = min(5, len(returned))`。
 - **检验与校正**：二元命中（`Hit@5`、`Hit@10`）采用精确双侧 McNemar 检验；连续排序指标（`MRR@10`、`NDCG@10`）采用动态规划精确 Wilcoxon 符号秩检验；四项检验统一实施 Holm-Bonferroni 校正；差值区间由 **10,000 次分层配对 Bootstrap**（`PCG64`, `seed = 2026`，诊断通道为 `2,000` 次）估计。
 - **单通道探索性诊断**（不参与主假设判定）：
@@ -139,13 +142,13 @@
 
 ## 数据库适配与增量索引
 
-- **冻结嵌入模型**：`mdl_200fd35f02268018`（`tfidf_truncated_svd_l2`，128 维，词表 `24,617` / 上限 `30,000`，`min_df = 2`，`svd_n_iter = 5`，训练文档 `30,000` 篇，训练时排除全部 240 个评测实体；双视图零向量计数均为 `0`）。
-- **PostgreSQL 18 原生 HNSW 适配**：迁移脚本在建表前探测 `vector` 与 `pg_trgm` 扩展。当前本地实跑环境为 **PostgreSQL 18.7 + `pgvector 1.0.0` + `pg_trgm 1.6`**（`has_vector = true`，`has_pg_trgm = true`，`degraded_reason = null`），原生运行 `pgvector_hnsw` 适配器（`vector_cosine_ops, m = 16, ef_construction = 64, ef_search = 100`，[`sql/002_pgvector_hnsw.sql`](sql/002_pgvector_hnsw.sql)）。大批量 `>= 5,000` 条写入采用 `COPY` 暂存与延迟并行建 HNSW 索引策略：`idx_rag_vec_hnsw_raw`（213,212 条）构建耗时 `47.21 s`，`idx_rag_vec_hnsw_curated`（80,478 条）构建耗时 `24.12 s`，经 `EXPLAIN ANALYZE` 核验双视图均命中原生 HNSW `Index Scan`。仓库同时保留 [`sql/003_fallback_array.sql`](sql/003_fallback_array.sql) 作为无 `vector` 扩展环境下的 `DOUBLE PRECISION[]` 数组表自动回退兼容方案。
+- **冻结本地降维表示（非神经预训练 Embedding）**：`mdl_200fd35f02268018`（`tfidf_truncated_svd_l2`，本地 TF-IDF + TruncatedSVD 128 维稠密表示，词表 `24,617` / 上限 `30,000`，`min_df = 2`，`svd_n_iter = 5`，训练文档 `30,000` 篇，训练时排除全部 240 个评测实体；双视图零向量计数均为 `0`）。
+- **PostgreSQL 18 + pgvector HNSW 适配（向量存储与建索引）**：迁移脚本在建表前探测 `vector` 与 `pg_trgm` 扩展。当前本地快照记录环境为 **PostgreSQL 18.7**（`has_vector = true`，`has_pg_trgm = true`，`adapter = pgvector_hnsw`，`degraded_reason = null`），`pgvector` HNSW 与 `pg_trgm` 扩展探测已启用（`vector_cosine_ops, m = 16, ef_construction = 64, ef_search = 100`，[`sql/002_pgvector_hnsw.sql`](sql/002_pgvector_hnsw.sql)）。大批量 `>= 5,000` 条写入采用 `COPY` 暂存与延迟并行建 HNSW 索引策略，**快照发布总耗时 `297.55 s`（`store_publish`，含入库与建索引）**。HNSW 索引查询路径（`search_hnsw`）由 `tests/test_postgres_integration.py` 验证；仓库同时保留 [`sql/003_fallback_array.sql`](sql/003_fallback_array.sql) 作为无 `vector` 扩展环境下的 `DOUBLE PRECISION[]` 数组表自动回退兼容方案。
 - **增量缓存与墓碑审计**：入库前对双视图合计 `293,690` 条切片按 `content_sha256` 去重，首轮全量建库仅计算 **161,152** 次嵌入向量（避免 132,538 次重复编码）；首轮全量干净建库墓碑计数为 `raw 0` / `curated 0`。
 
 ### 6 组合 10 并发压测结果
 
-测试协议：`pgvector_hnsw` 原生适配器下 `100` 次预热 + `100` 次实测、`10` 并发、`top_k = 10`、`seed = 2026`，环境 Python `3.10.22` / Windows / `12` 核；全部 6 组合错误率为 `0.0%`，跨版本串读数为 `0`。
+测试协议：本地 FastAPI 6 组合 10 并发压测（`/v1/retrieval/search` 加载本地索引，稠密通道精确点积，Hybrid 融合 BM25/RRF；元数据 `adapter = pgvector_hnsw` 仅反映当前仓库存储适配状态），`100` 次预热 + `100` 次实测、`10` 并发、`top_k = 10`、`seed = 2026`，环境 Python `3.10.22` / Windows / `12` 核；全部 6 组合错误率为 `0.0%`，跨版本串读数为 `0`。
 
 | 语料视图 | 检索模式 | p50 (ms) | p95 (ms) | p99 (ms) | 吞吐 (RPS) | 错误率 | 串读数 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -201,7 +204,7 @@ rag-corpus serve --host 127.0.0.1 --port 8000
 # 8. 使用 Docker Compose 拉起 pgvector/pgvector:pg18 + 迁移 + 演示流水线 + API
 docker compose up --build
 
-# 9. 代码检查与单元测试（真实 PostgreSQL 18.7 + pgvector 1.0.0 下全部 22 passed，含原生 search_hnsw 集成测试；未配置 DATABASE_URL 时 21 passed, 1 skipped）
+# 9. 代码检查与单元测试（配置 PostgreSQL 18 + pgvector DATABASE_URL 时执行含 search_hnsw 的集成测试；未配置时自动跳过集成测试）
 python -m ruff check .
 python -m pytest -q
 ```
@@ -223,6 +226,8 @@ ai-rag-corpus-pipeline/
 
 ### 方法边界
 
-- 离线 240 题配对评测采用分块精确余弦点积矩阵，以保证不同环境下排序可复现；在线 HNSW 近似检索误差与延迟需单独监控。
-- 分类切片与 `dense` / `bm25` 单通道统计属于探索性分析，正式假设判定严格限定于 `hybrid Recall@5`。
-- `portal_snapshot.json` 导出器强制执行顶层键白名单与嵌套字段/路径/邮箱/实体编号正则拦截，不包含论文原文、查询题干或数据库连接串。
+- **非生成式 RAG / 非语义大模型检索**：项目不接入生成式回答 LLM，也未使用预训练神经语义 Embedding；稠密通道仅为本地 `TF-IDF + TruncatedSVD` 128 维稠密表示（可解释性强但语义泛化弱，故单通道 `dense Recall@5` 仅 `4.17% → 5.83%`）。
+- **检索路径与 HNSW 未评测说明**：离线 240 题配对统计检验与本地 FastAPI 6 组合 10 并发压测均在本地索引上执行精确余弦点积（Hybrid 融合 BM25/RRF）；PostgreSQL 18 `pgvector` HNSW 单列用于向量存储与建索引（查询路径由 `tests/test_postgres_integration.py` 验证）。**本基准未评估在线 HNSW 近似查询的延迟与召回率。**
+- **查询集泛化边界**：240 道冻结派生/合成配对查询仅适用于受控前后对照实验，不能外推至开放域真实用户查询流量。
+- **假设检验约束**：分类切片与 `dense` / `bm25` 单通道统计属于探索性分析，正式假设判定严格限定于 `hybrid Recall@5`（判定 `insufficient_evidence`），不事后更换主指标。
+- **隐私白名单**：`portal_snapshot.json` 导出器强制执行顶层键白名单与嵌套字段/路径/邮箱/实体编号正则拦截，不包含论文原文、查询题干或数据库连接串。
