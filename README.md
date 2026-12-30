@@ -4,22 +4,24 @@
 
 `ai-rag-corpus-pipeline`
 
-<sub>多源语料治理 · 本地 TF-IDF + TruncatedSVD 128 维稠密表示 · 双模式检索评测原型（无生成式回答 LLM、非神经语义 Embedding）</sub>
+<sub>个人专题研究｜公开双版本 ArXiv 10.8 万行元数据语料｜离线非生成式语料治理与检索评测原型（TF-IDF + TruncatedSVD 128 维，非大模型生成式 RAG，未评测在线 HNSW 延迟与召回）</sub>
 
 [![Live Portal](https://img.shields.io/badge/Live%20Portal-GitHub%20Pages-222222?logo=githubpages&logoColor=white)](https://hajimider.github.io/ai-rag-corpus-pipeline/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-0F3D3E.svg)](pyproject.toml)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18%20%7C%20pgvector%20%2F%20Array-0D9488.svg)](sql/002_pgvector_hnsw.sql)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI%20%2B%20Pydantic%20v2-4F46E5.svg)](src/corpus/api/app.py)
 [![Charts](https://img.shields.io/badge/Portal-Apache%20ECharts%205.5.1-EA580C.svg)](https://hajimider.github.io/ai-rag-corpus-pipeline/)
+[![Tests](https://img.shields.io/badge/Tests-26%20collected%20(25%20unit%20%2B%201%20PG)-0284C7.svg)](tests/)
 [![Lint](https://img.shields.io/badge/Lint-Ruff-0284C7.svg)](pyproject.toml)
 
 <p>
   <a href="https://hajimider.github.io/ai-rag-corpus-pipeline/">在线静态门户</a> ·
-  <a href="#数据背景与治理问题">数据背景</a> ·
-  <a href="#实跑结果概览">实跑结果</a> ·
+  <a href="#业务痛点与选型决策">业务与选型</a> ·
+  <a href="#去重阈值切块敏感性与失效边界">失效边界复盘</a> ·
+  <a href="#内容运营复核与评审交付物">运营复核交付物</a> ·
   <a href="#交互门户预览">门户预览</a> ·
   <a href="#流程与统计口径">流程与统计口径</a> ·
-  <a href="#数据库适配与增量索引">数据库与索引</a> ·
+  <a href="#数据库适配与增量索引">数据库与压测</a> ·
   <a href="#接口与复现">接口与复现</a>
 </p>
 
@@ -27,14 +29,82 @@
 
 ---
 
-## 数据背景与治理问题
+个人专题研究｜公开双版本 ArXiv 10.8 万行元数据语料｜离线非生成式语料治理与检索评测原型（TF-IDF + TruncatedSVD 128 维，非大模型生成式 RAG，未评测在线 HNSW 延迟与召回）。
 
-本项目是一个**多源语料治理与双模式检索评测原型**（**并非生成式 RAG 应用或企业级语义大模型检索系统**）：项目不接入生成式回答 LLM，稠密向量采用**本地 TF-IDF + TruncatedSVD 128 维降维表示**（非预训练神经语义 Embedding）。项目直接接入两份公开 ArXiv 计算机科学论文快照 CSV（合计 **140.44 MB**、**107,955** 行），建库前即存在两类结构性问题：
+---
 
-1. **跨版本 Schema 漂移**：`arxiv_data.csv`（51,774 行，67.41 MB）使用 `summaries` 列存放摘要，而 `arxiv_data_210930-054931.csv`（56,181 行，73.03 MB）将该字段重命名为 `abstracts`。若直接按列名拼接，会导致超过半数样本的正文缺失。
-2. **高比例重复与隐私残留**：两份快照按规范化正文哈希合并后，有 **66,713** 行属于完全重复（精确重复率 **61.80%**）；另有部分摘要内嵌外部 URL、电子邮箱或电话号码，未经脱敏与去重直接切分入库，会造成检索 Top-K 被同一论文的多个副本占据。
+## 业务痛点与选型决策
 
-针对上述问题，仓库实现了一条可复现的四阶段语料治理流水线、冻结本地降维表示模型（**TF-IDF + TruncatedSVD 128 维**，非神经预训练 Embedding）、PostgreSQL 18 双模式向量存储（`pgvector` HNSW 与数组回退）、增量缓存与版本回滚机制。评测严格区分两条链路：一是在 **240 道冻结派生/合成配对查询**上基于**离线精确余弦点积**对比 `v1_raw` 与 `v2_curated`（**不可外推至开放域真实用户流量**）；二是在**本地 FastAPI 6 组合 10 并发**服务上执行压测（稠密通道采用本地索引精确点积，Hybrid 融合 BM25/RRF；PostgreSQL 18 `pgvector` HNSW 单列用于向量存储与建索引，查询路径由 `tests/test_postgres_integration.py` 验证）。
+### 核心业务痛点与 KPI 口径（面向搜索质量工程与知识库内容运营团队）
+
+1. **多版本快照 Schema 漂移与重复膨胀**：两份公开 ArXiv 计算机科学论文快照 CSV（合计 **140.44 MB**、**107,955** 行）正文列名不一致（`arxiv_data.csv` 51,774 行用 `summaries`，`arxiv_data_210930-054931.csv` 56,181 行用 `abstracts`），合并后 **66,713** 行精确重复（**61.80%**），且部分摘要残留 URL、邮箱与电话，直接入库会拖垮索引体积与重建成本。
+2. **Top-K 重复污染挤压有效上下文**：未治理索引中近半数 Hybrid Top-5 槽位被同一论文的多个副本占据（`Dup@5 = 49.25%`），降低搜索结果信息密度并放大下游人工筛查或上下文装配开销。
+3. **过度去重与粗切块反伤排序质量**：若为追求压缩率盲目启用激进低维向量余弦去重或过粗切块，会导致不同论文误合并与局部信号稀释，引发召回与排序指标断崖下滑。
+
+- **北极星目标指标（暂无真实流量回传）**：下游问答/搜索用户任务解决率、知识库存储与算力总成本。本原型不接入线上用户日志，不伪造业务点击或转化数据。
+- **技术代理指标（当前可复现）**：文档/切片/索引压缩率、`Dup@5`、事前锁定主指标 Hybrid `Recall@5`、排序诊断 `MRR@5/10` 与 `NDCG@5/10`，以及本地 FastAPI 10 并发延迟与 `store_publish` 发布耗时。
+
+### 全量治理收益与排序副作用（`full_corpus_107955`）
+
+以下数字均取自全量快照 `snap_full_f3039dc2f0e61916`（[`artifacts/portal_snapshot.json`](artifacts/portal_snapshot.json)，随机种子 `2026`，240 道公共元数据派生/合成查询，**离线精确余弦点积 + BM25/RRF**）：
+
+| 决策维度 | `v1_raw`（未治理） | `v2_curated`（治理后） | 变化 / 统计判定 | 评测口径 |
+| --- | ---: | ---: | --- | --- |
+| 论文记录数 | 107,955 | 41,174 | −66,781（压缩 **61.86%**） | 全量治理统计 |
+| 切片数（`900` 字符 / `150` 重叠） | 213,212 | 80,478 | −132,734（压缩 **62.25%**） | 全量治理统计 |
+| 索引总体积（向量 + BM25 + 元数据） | 418.97 MB<br><sub>（399.56 MiB）</sub> | 159.19 MB<br><sub>（151.81 MiB）</sub> | −259.78 MB（压缩 **62.00%**） | 本地索引产物 |
+| BM25 倒排体积 / 非零项 | 130.96 MB / 16,121,118 | 50.59 MB / 6,075,305 | **−61.37%** | 本地索引产物 |
+| Top-5 重复污染 `Dup@5`（Hybrid） | 49.25% | 12.75% | **−36.50 pp**（95% CI `[−38.25, −34.75] pp`） | 离线 240 题精确余弦 |
+| **预设主指标 `Recall@5`（Hybrid）** | 84.17% | 83.75% | −0.42 pp（Holm *p* = `1.000`，**`insufficient_evidence`**） | 离线 240 题精确余弦 |
+| `MRR@5` / `NDCG@5`（Hybrid） | 60.94% / 66.77% | 52.69% / 60.41% | **−8.25 pp / −6.37 pp** | 离线 240 题精确余弦 |
+| `MRR@10` / `NDCG@10`（Hybrid） | 62.21% / 69.70% | 53.99% / 63.53% | **−8.22 pp / −6.17 pp**（显著下降，Holm *p* = `0.00066 / 0.00081`） | 离线 240 题精确余弦 |
+| 并发压测 Dense / Hybrid p95（10 并发） | 525.72 / 324.82 ms | 158.90 / 229.89 ms | **−69.8% / −29.2%** | 本地 FastAPI 精确点积 + BM25/RRF |
+| 并发压测 Hybrid 吞吐量（10 并发） | 35.11 RPS | 52.60 RPS | **+49.8%** | 本地 FastAPI 精确点积 + BM25/RRF |
+| PG18 `store_publish` 发布耗时 | — | 297.55 s | 含入库与 pgvector HNSW 建索引 | `search_hnsw` 仅集成测试验证 |
+
+**主指标与权衡结论**：在运行模型拟合和检索评测之前，项目锁定主假设检验指标为 **Hybrid RRF 通道的 `Recall@5`**（α = 0.05）。实跑 Δ = `−0.42 pp`（分层配对 Bootstrap 95% CI `[−4.58, +3.75] pp`，McNemar 精确双侧检验 *p* = `1.000`），判定为 **`insufficient_evidence`**，即不支持“去重后召回率提升”，本文不事后更换主指标。确定性收益在于索引体积下降 **62.00%**、`Dup@5` 下降 **36.50 pp**、离线 Hybrid p95 由 `66.48` 降至 `33.68 ms`（−`32.80 ms`）以及并发服务延迟明显下降；代价是 `MRR@10` / `NDCG@10` 显著回落（未去重索引中同一论文的多个重复切片抬高了首位命中密度，却以近半数 Top-5 槽位重复为代价）。**工程选型需在首位排名密度、上下文去冗余与存储成本之间显式权衡。**
+
+---
+
+## 去重阈值、切块敏感性与失效边界
+
+为避免将单点配置误读为全局最优，项目在真实 ArXiv 语料分层抽取的 **`12,000` 行切片**（`real_arxiv_stratified_12000_slice`，独立于全量 `107,955` 锚点）上执行了去重阈值与切块粒度敏感性扫描（完整数据见 [`reports/corpus_governance_tradeoff_report.md`](reports/corpus_governance_tradeoff_report.md) 与 [`artifacts/governance_sensitivity_tradeoffs.csv`](artifacts/governance_sensitivity_tradeoffs.csv)）：
+
+### 关键安全带与失效区（12k 分层切片）
+
+| 实验维度 | 关键策略 / 档位 | 保留切片 | 索引 MB（相对 raw） | `Dup@5` | `Recall@5`（Δ vs raw） | `MRR@5` | `NDCG@5`（Δ vs raw） | 决策含义 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 基线 | `raw_no_dedup`（`900/150`） | 23,738 | 45.18（`+0.00%`） | 33.00% | 85.00%（`+0.00 pp`） | 58.67% | 65.30%（`+0.00 pp`） | 未治理基准 |
+| 安全词面带 | `exact_dedup_only` → `exact_plus_lsh_j0.75` | 20,343 → 20,275 | 38.83 → 38.70（`−14.05% → −14.33%`） | **15.00% → 14.75%** | 稳在 **82.50%**（`−2.50 pp`） | 50.77% → 50.53% | 58.72% → 58.54%（`−6.58 → −6.76 pp`） | **精确去重驱动主收益；LSH `0.95→0.75` 平滑可控** |
+| **激进语义去重失效区** | `aggressive_svd_cosine_0.85_overdedup` | 18,615 | 35.61（`−21.17%`） | 14.00% | **73.75%**（**`−11.25 pp`**） | 45.44% | 52.53%（**`−12.77 pp`**） | 密集主题误合并，禁用 |
+| **激进语义去重失效区** | `aggressive_svd_cosine_0.80_overdedup` | 15,392 | 29.56（`−34.58%`） | 13.50% | **56.67%**（**`−28.33 pp`**） | 35.79% | 40.99%（**`−24.32 pp`**） | **断崖式失效，严禁硬去重** |
+| 细切块反弹 | `j0.80` + `chunk_128w`（`550/100`） | 34,055 | **51.01**（**`+12.90%`**） | **19.92%** | 83.33%（`−1.67 pp`） | 51.72% | 59.60%（`−5.70 pp`） | 体积反增且同文重复上升 |
+| **生产推荐档** | `j0.80` + `chunk_256w_default`（`900/150`） | 20,277 | **38.70**（**`−14.33%`**） | 14.75% | **82.50%**（`−2.50 pp`） | 50.53% | 58.54%（`−6.76 pp`） | 存储、去冗余与召回折中 |
+| **粗切块失效区** | `j0.80` + `chunk_512w`（`1800/250`） | 10,645 | 28.47（`−36.97%`） | 1.50% | **72.92%**（**`−12.08 pp`**） | **41.32%**（`−17.35 pp`） | 49.11%（`−16.19 pp`） | 粗切块稀释局部匹配，慎用 |
+
+### 分层表现与重点回归子集（全量 `v2_curated` vs `v1_raw`）
+
+- **按评测类别**（各 `60` 题）：`noise_template_robustness` 提升 **`+10.00 pp`** `Recall@5` 与 **`+0.64 pp`** `NDCG@5`；`fine_grained_comparison` `−1.67 pp` `Recall@5`；`technical_concept` 与 `cross_version_near_dup` 各降 **`−5.00 pp`** `Recall@5`。
+- **按主学科**：`cs.CV`（`117` 题）**`+3.42 pp`** `Recall@5`、`cs.LG`（`109` 题）**`−4.59 pp`**、`stat.ML`（`14` 题）**`+0.00 pp`**。后续迭代与上线回归需优先关注 `cs.LG` 与技术概念/跨版本近似重复题型。
+
+---
+
+## 内容运营复核与评审交付物
+
+| 交付物 | 内容与用途 |
+| --- | --- |
+| [`docs/business_review_memo.md`](docs/business_review_memo.md) | **业务评审备忘录**：BRD、KPI 分层、240 题标注规范与防泄露核验、全量与 12k 敏感性复盘、选型建议，以及灰度切换/监控/快照回滚**设计稿（未真实上线）** |
+| [`reports/corpus_governance_tradeoff_report.md`](reports/corpus_governance_tradeoff_report.md) | **去重阈值与切块权衡报告**：完整阈值扫描、切块粒度矩阵、查询来源审计与分层指标明细 |
+| [`artifacts/governance_sensitivity_tradeoffs.csv`](artifacts/governance_sensitivity_tradeoffs.csv) | **敏感性评测机器可读表**：22 行覆盖全量锚点、12k 扫描与类别/学科分层指标 |
+| [`artifacts/content_ops_review_queue_sample.csv`](artifacts/content_ops_review_queue_sample.csv) | **内容运营复核队列（63 条真实抽样）**：`25 near_dup_merged`、`25` 阶段三质量丢弃（`6 Q1 / 10 Q2 / 9 Q6`）、`12` 高频精确去重（簇大小 `10–14`）、`1` 边界保留未合并（`J=0.7643`）；预留 4 个必回传闭环字段（`ops_reviewer_verdict`、`false_merge_flag`、`restore_to_index_flag`、`review_notes`） |
+
+---
+
+## 交互门户预览
+
+在线演示直达：[**https://hajimider.github.io/ai-rag-corpus-pipeline/**](https://hajimider.github.io/ai-rag-corpus-pipeline/)
+
+`scripts/build_portal.py` 将脱敏后的 `artifacts/portal_snapshot.json` 编译为单文件 [`portal/index.html`](portal/index.html)（内联 JSON、清洗 `NaN`/`Infinity` 并转义特殊字符）。页面支持双模运行：直接通过 GitHub Pages 或 `file://` 打开时走离线快照；经 FastAPI 同源托管时自动探测 `GET /healthz`（1,500 ms 超时）并开放实时左右分屏检索对照。
 
 <p align="center">
   <a href="https://hajimider.github.io/ai-rag-corpus-pipeline/">
@@ -44,42 +114,6 @@
 <p align="center">
   <sub><strong>01 · 语料治理漏斗与四阶段审计（门户主视图）</strong>：左侧常驻存储适配器（<code>pgvector_hnsw</code>）、冻结模型指纹（<code>mdl_200fd35f02268018</code>）与发布快照编号，顶部 5 张 KPI 卡片汇总全量压缩与延迟净变化（论文 <code>107,955 → 41,174</code>、切片 <code>213,212 → 80,478</code>、索引体积 <code>−62.00%</code>、<code>Dup@5 49.25% → 12.75%</code>、10 并发 Hybrid p95 <code>324.8 → 229.9 ms</code>）。主体联动展示四阶段规模漏斗、对数纵轴重复簇分布直方图（<code>41,209</code> 簇，最大簇 <code>14</code> 篇）、Stage 1 双源 Schema 映射与 PII 脱敏明细、Stage 2 MinHash LSH 审计，以及 Stage 3 Q1–Q6 质量规则分位数前后对照。点击图片直达 <a href="https://hajimider.github.io/ai-rag-corpus-pipeline/">在线交互门户</a>。</sub>
 </p>
-
----
-
-## 实跑结果概览
-
-以下数字均取自全量快照 `snap_full_f3039dc2f0e61916`（导出文件 [`artifacts/portal_snapshot.json`](artifacts/portal_snapshot.json)，随机种子 `2026`）：
-
-| 维度 | `v1_raw`（未治理） | `v2_curated`（治理后） | 变化 | 评测口径 |
-| --- | ---: | ---: | ---: | --- |
-| 论文记录数 | 107,955 | 41,174 | −66,781（压缩 **61.86%**） | 全量治理统计 |
-| 切片数（`900` 字符 / `150` 重叠） | 213,212 | 80,478 | −132,734（压缩 **62.25%**） | 全量治理统计 |
-| 索引总体积（向量 + BM25 + 元数据） | 418.97 MB | 159.19 MB | −259.78 MB（压缩 **62.00%**） | 本地索引产物 |
-| BM25 倒排体积 / 非零项 | 130.96 MB / 16,121,118 | 50.59 MB / 6,075,305 | −61.37% | 本地索引产物 |
-| Top-5 重复污染 `Dup@5`（Hybrid） | 49.25% | 12.75% | **−36.50 pp** | 离线 240 题精确余弦 |
-| 预设主指标 `Recall@5`（Hybrid） | 84.17% | 83.75% | −0.42 pp（Holm *p* = 1.000） | 离线 240 题精确余弦 |
-| `MRR@10` / `NDCG@10`（Hybrid） | 62.21% / 69.70% | 53.99% / 63.53% | −8.22 pp / −6.17 pp（显著下降） | 离线 240 题精确余弦 |
-| 并发压测 Hybrid p95 延迟（10 并发） | 324.82 ms | 229.89 ms | **−29.2%** | 本地 FastAPI 精确点积 + BM25/RRF |
-| 并发压测 Hybrid 吞吐量（10 并发） | 35.11 RPS | 52.60 RPS | **+49.8%** | 本地 FastAPI 精确点积 + BM25/RRF |
-| 并发压测 Dense p95 延迟（10 并发） | 525.72 ms | 158.90 ms | **−69.8%** | 本地 FastAPI 精确点积 |
-
-### 对预设主指标与副作用的如实报告
-
-本项目在运行模型拟合和检索评测之前锁定主假设检验指标为 **Hybrid RRF 通道的 `Recall@5`**（显著性水平 α = 0.05）。实跑结果显示：
-
-- **主假设结论**：`Recall@5` 从 `84.17%` 变为 `83.75%`（Δ = `−0.42 pp`，分层配对 Bootstrap 95% CI `[−4.58, +3.75] pp`，McNemar 精确双侧检验 *p* = `1.000`，Holm 校正 *p* = `1.000`），判定为 **`insufficient_evidence`**，即现有样本不支持“去重后召回率提升”的结论。本文不事后更换主指标。
-- **工程与去冗余收益**：治理后 `Dup@5` 下降 **36.50 pp**（95% CI `[−38.25, −34.75] pp`），索引体积下降 **62.00%**，离线评测 Hybrid p95 延迟由 `66.48 ms` 降至 `33.68 ms`（−`32.80 ms`），10 并发压测三路检索延迟均明显缩短、错误率与跨版本串读数均为 `0`。
-- **排名指标回落解释**：去重后 `MRR@10`（−`8.22 pp`，Holm *p* = `0.00066`）与 `NDCG@10`（−`6.17 pp`，Holm *p* = `0.00081`）出现统计学显著下降。一个可能的解释是：在未去重索引中，同一目标论文的多个重复切片以更高概率同时挤入 RRF 前列候选池，抬高了首位命中排名，但代价是近半数 Top-5 槽位被重复内容占据（`Dup@5 = 49.25%`）。实际选型需在首位排名密度、上下文去冗余和存储成本之间权衡。
-- **样本外推限制**：上述 `240` 道冻结查询为派生/合成评测集，且基于离线精确余弦点积计算，**不能外推代表开放域真实用户查询效果，且本评测与压测均未评估在线 PostgreSQL HNSW 近似查询的延迟或召回率**。
-
----
-
-## 交互门户预览
-
-在线演示直达：[**https://hajimider.github.io/ai-rag-corpus-pipeline/**](https://hajimider.github.io/ai-rag-corpus-pipeline/)
-
-`scripts/build_portal.py` 将脱敏后的 `artifacts/portal_snapshot.json` 编译为单文件 [`portal/index.html`](portal/index.html)（内联 JSON、清洗 `NaN`/`Infinity` 并转义特殊字符）。页面支持双模运行：直接通过 GitHub Pages 或 `file://` 打开时走离线快照；经 FastAPI 同源托管时自动探测 `GET /healthz`（1,500 ms 超时）并开放实时左右分屏检索对照。上方首屏已展示 **01 · 语料治理漏斗与四阶段审计**，以下依次展示其余三个分析视图：
 
 <table width="100%">
   <tr>
@@ -131,7 +165,7 @@
 
 ### 240 题冻结评测集与统计检验
 
-- **评测集防泄漏与来源说明**：在模型训练和治理规则统计之前冻结 `240` 道派生/合成查询（`query_set_hash = ff5e3c700d200edf`），覆盖 `technical_concept`、`cross_version_near_dup`、`noise_template_robustness`、`fine_grained_comparison` 四类各 `60` 题，对应 `240` 个独立实体。三项自动校验均通过：`zero_8gram_overlap = true`、`no_full_title_leak = true`、`no_arxiv_id_leak = true`。该冻结小样本仅用于受控配对比较，不代表开放域真实用户问题分布。
+- **评测集防泄漏与来源说明**：在模型训练和治理规则统计之前冻结 `240` 道公共元数据派生/合成查询（`query_set_hash = ff5e3c700d200edf`，策略 `approved_deterministic_fact_card_v1`），覆盖 `technical_concept`、`cross_version_near_dup`、`noise_template_robustness`、`fine_grained_comparison` 四类各 `60` 题，对应 `240` 个独立实体。三项自动校验均通过：`zero_8gram_overlap = true`、`no_full_title_leak = true`、`no_arxiv_id_leak = true`。该冻结小样本仅用于受控配对比较，不代表开放域真实用户问题分布。
 - **指标定义**：单题命中以首次出现的目标实体排名 `r` 计算，重复命中不重复计分；`Dup@5 = (m - unique_entities_in_top_m) / m`，其中 `m = min(5, len(returned))`。
 - **检验与校正**：二元命中（`Hit@5`、`Hit@10`）采用精确双侧 McNemar 检验；连续排序指标（`MRR@10`、`NDCG@10`）采用动态规划精确 Wilcoxon 符号秩检验；四项检验统一实施 Holm-Bonferroni 校正；差值区间由 **10,000 次分层配对 Bootstrap**（`PCG64`, `seed = 2026`，诊断通道为 `2,000` 次）估计。
 - **单通道探索性诊断**（不参与主假设判定）：
@@ -204,7 +238,7 @@ rag-corpus serve --host 127.0.0.1 --port 8000
 # 8. 使用 Docker Compose 拉起 pgvector/pgvector:pg18 + 迁移 + 演示流水线 + API
 docker compose up --build
 
-# 9. 代码检查与单元测试（配置 PostgreSQL 18 + pgvector DATABASE_URL 时执行含 search_hnsw 的集成测试；未配置时自动跳过集成测试）
+# 9. 代码检查与测试（共收集 26 个测试：25 个离线单测 + 1 个含 search_hnsw 的 PG 集成测试，未配置 DATABASE_URL 时自动跳过集成测试）
 python -m ruff check .
 python -m pytest -q
 ```
@@ -213,13 +247,14 @@ python -m pytest -q
 
 ```text
 ai-rag-corpus-pipeline/
-├── artifacts/                  # 脱敏统计快照、评测报告与压测 JSON/CSV
-├── docs/                       # 架构规范与门户实拍截图
+├── artifacts/                  # 脱敏统计快照、评测报告、压测 JSON、敏感性 CSV 与运营复核队列 CSV
+├── docs/                       # 业务评审备忘录、架构规范与门户实拍截图
 ├── portal/index.html           # 编译生成的单文件 ECharts 双模门户
-├── scripts/build_portal.py     # 纯标准库门户编译脚本
+├── reports/                    # 去重阈值与切块权衡审计报告
+├── scripts/                    # 门户编译与治理敏感性审计脚本
 ├── sql/                        # PG 18 基础表、pgvector HNSW、数组回退与 pg_trgm 迁移
-├── src/corpus/                 # 摄入、四阶段治理、索引、检索、统计评测、API 与 CLI
-├── tests/                      # 单元、统计检验、隐私白名单与 PostgreSQL 集成测试
+├── src/corpus/                 # 摄入、四阶段治理、索引、检索、统计评测、治理权衡分析、API 与 CLI
+├── tests/                      # 单元、统计检验、隐私白名单、权衡审计与 PostgreSQL 集成测试
 ├── compose.yaml                # pgvector/pgvector:pg18 一键编排
 └── pyproject.toml              # 项目元数据、依赖与 Ruff/Pytest 配置
 ```
@@ -228,6 +263,6 @@ ai-rag-corpus-pipeline/
 
 - **非生成式 RAG / 非语义大模型检索**：项目不接入生成式回答 LLM，也未使用预训练神经语义 Embedding；稠密通道仅为本地 `TF-IDF + TruncatedSVD` 128 维稠密表示（可解释性强但语义泛化弱，故单通道 `dense Recall@5` 仅 `4.17% → 5.83%`）。
 - **检索路径与 HNSW 未评测说明**：离线 240 题配对统计检验与本地 FastAPI 6 组合 10 并发压测均在本地索引上执行精确余弦点积（Hybrid 融合 BM25/RRF）；PostgreSQL 18 `pgvector` HNSW 单列用于向量存储与建索引（查询路径由 `tests/test_postgres_integration.py` 验证）。**本基准未评估在线 HNSW 近似查询的延迟与召回率。**
-- **查询集泛化边界**：240 道冻结派生/合成配对查询仅适用于受控前后对照实验，不能外推至开放域真实用户查询流量。
+- **查询集泛化边界**：240 道冻结公共元数据派生/合成配对查询仅适用于受控前后对照实验，不是真实用户查询日志，不能外推至开放域真实流量。
 - **假设检验约束**：分类切片与 `dense` / `bm25` 单通道统计属于探索性分析，正式假设判定严格限定于 `hybrid Recall@5`（判定 `insufficient_evidence`），不事后更换主指标。
 - **隐私白名单**：`portal_snapshot.json` 导出器强制执行顶层键白名单与嵌套字段/路径/邮箱/实体编号正则拦截，不包含论文原文、查询题干或数据库连接串。
